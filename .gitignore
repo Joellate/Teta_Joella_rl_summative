@@ -15,3 +15,4 @@ assets/state.json
 # output of --quick test runs
 logs/quick/
 models/quick/
+assets/state.tmp

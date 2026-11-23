@@ -2,8 +2,10 @@
 
 The Three.js page (assets/viewer.html) cannot talk to Python directly, so we keep
 it simple: Python writes the current state to assets/state.json every step, a tiny
-local web server serves the assets folder, and the page polls the JSON a few
-times per second.
+local web server serves the project folder, and the page polls the JSON a few
+times per second. The page must be opened through the server
+(http://127.0.0.1:<port>/assets/viewer.html); a file:// page is not allowed to
+fetch state.json.
 """
 
 import json
@@ -15,8 +17,8 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
-STATE_FILE = ASSETS_DIR / "state.json"
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+STATE_FILE = PROJECT_DIR / "assets" / "state.json"  # viewer.html fetches "state.json" next to itself
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -31,26 +33,39 @@ class QuietHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
 
+class ViewerServer(ThreadingHTTPServer):
+    # Python turns this on by default. On Windows it lets a second server bind a
+    # port that is already in use, so the browser could talk to an old run.
+    # With it off we get an error instead and pick another port.
+    allow_reuse_address = False
+
+
 class FarmViewer:
-    def __init__(self, port=8765, open_browser=True):
-        handler = partial(QuietHandler, directory=str(ASSETS_DIR))
+    def __init__(self, first_state, port=8765, open_browser=True):
+        # 1. Write the start state, so the page has something to show at once
+        self.update(first_state)
+
+        # 2. Start the server in a background thread
+        handler = partial(QuietHandler, directory=str(PROJECT_DIR))
         self.server = self._start_server(handler, port)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
-        self.url = f"http://localhost:{self.port}/viewer.html"
-        print(f"[viewer] 3D field view at {self.url}")
+        # 3. Only now open the browser
+        self.url = f"http://127.0.0.1:{self.port}/assets/viewer.html"
+        print(f"[viewer] 3D field view at {self.url}", flush=True)
         if open_browser:
             webbrowser.open(self.url)
 
     @staticmethod
     def _start_server(handler, port):
-        # If the port is busy (e.g. an old run still open), let the OS pick one
+        # 127.0.0.1 rather than "localhost": some browsers try IPv6 (::1) first
         try:
-            return ThreadingHTTPServer(("localhost", port), handler)
+            return ViewerServer(("127.0.0.1", port), handler)
         except OSError:
-            return ThreadingHTTPServer(("localhost", 0), handler)
+            print(f"[viewer] port {port} is busy, using a free one", flush=True)
+            return ViewerServer(("127.0.0.1", 0), handler)  # 0 = let the OS pick
 
     def update(self, state):
         """Write the state atomically so the page never reads half a file."""
@@ -63,6 +78,15 @@ class FarmViewer:
                 return
             except PermissionError:
                 time.sleep(0.01)
+
+    def keep_open(self):
+        """Keep serving the last state until the user presses Ctrl+C."""
+        print("[viewer] Finished. The viewer stays open; press Ctrl+C to quit.", flush=True)
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
 
     def close(self):
         self.server.shutdown()

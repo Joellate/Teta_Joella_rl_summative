@@ -228,11 +228,18 @@ class FarmEaseEnv(gym.Env):
         if self.render_mode != "human":
             return
         if self._viewer is None:
-            # Imported here so training never needs the viewer
+            # Imported here so training never needs the viewer.
+            # The viewer writes this first state before it opens the browser.
             from environment.rendering import FarmViewer
 
-            self._viewer = FarmViewer()
-        self._viewer.update(self.get_state_dict())
+            self._viewer = FarmViewer(self.get_state_dict())
+        else:
+            self._viewer.update(self.get_state_dict())
+
+    def keep_viewer_open(self):
+        """After the last step: keep the 3D page live until Ctrl+C."""
+        if self._viewer is not None:
+            self._viewer.keep_open()
 
     def close(self):
         if self._viewer is not None:

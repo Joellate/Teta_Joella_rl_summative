@@ -71,7 +71,106 @@
   <div class="key"><div class="swatch" style="background:#2bb3a6"></div>Treated</div>
   <div class="hint">Leaf colour shows the true (hidden) status.<br>Press <b>T</b> to colour tiles by true status.</div>
 </div>
-<div id="status" class="panel">Waiting for simulation…</div>
+<div id="status" class="panel">Starting viewer…</div>
+
+<script>
+// Polling and the HUD live in this plain script so they keep working even if
+// the 3D part below fails (no WebGL, or the Three.js CDN cannot be reached).
+// The 3D module registers window.farm3d.draw(state) once it has loaded.
+let lastState = null;
+let showTrue = false;  // T key: colour tiles by the true hidden status
+let viewerError = "";  // shown in the status box if the 3D part fails
+
+function setStatus(text, isError = false) {
+  const el = document.getElementById("status");
+  el.textContent = text;
+  el.style.color = isError ? "var(--bad)" : "";
+}
+
+function fmt(n, d = 1) { return Number(n).toFixed(d); }
+function signed(el, v) {
+  el.textContent = (v > 0 ? "+" : "") + fmt(v, 2);
+  el.className = v > 0 ? "pos" : v < 0 ? "neg" : "";
+}
+
+function updateHud(state) {
+  document.getElementById("day").textContent = `${state.day} / ${state.season_days}` +
+    (state.day >= state.sell_from_day ? "  · market open" : "");
+  document.getElementById("dayfill").style.width = `${(100 * state.day) / state.season_days}%`;
+  document.getElementById("sellmark").style.left = `${(100 * state.sell_from_day) / state.season_days}%`;
+  document.getElementById("budget").textContent = `${Math.round(state.budget).toLocaleString()} RWF`;
+  document.getElementById("temp").textContent = `${fmt(state.temperature)} °C`;
+  document.getElementById("price").textContent = `${Math.round(state.price)} RWF/kg`;
+  document.getElementById("health").textContent = `${state.healthy} / ${state.infected}`;
+  document.getElementById("action").textContent = state.last_action ?? "–";
+  signed(document.getElementById("reward"), state.last_reward);
+  signed(document.getElementById("cum"), state.cumulative_reward);
+
+  const banner = document.getElementById("banner");
+  if (state.end_reason) {
+    const ok = state.end_reason === "sold";
+    banner.style.display = "block";
+    banner.style.color = ok ? "var(--good)" : "var(--bad)";
+    banner.textContent = ok
+      ? `Harvest sold · ${state.healthy} healthy plots · total reward ${fmt(state.cumulative_reward, 1)}`
+      : `Episode over: ${state.end_reason}`;
+  } else {
+    banner.style.display = "none";
+  }
+}
+
+function draw(state) {
+  updateHud(state);
+  if (window.farm3d) window.farm3d.draw(state, showTrue);
+}
+
+async function poll() {
+  let res;
+  try {
+    res = await fetch(`state.json?t=${Date.now()}`, { cache: "no-store" });
+  } catch (e) {
+    setStatus(`Cannot reach the simulation server (${e.message}). Is main.py still running?`, true);
+    return;
+  }
+  if (!res.ok) {
+    setStatus(`state.json not found (HTTP ${res.status}). Waiting for main.py to write it…`, true);
+    return;
+  }
+  try {
+    lastState = await res.json();
+  } catch (e) {
+    setStatus(`state.json is not valid JSON: ${e.message}`, true);
+    return;
+  }
+  try {
+    draw(lastState);
+  } catch (e) {
+    setStatus(`Error drawing step ${lastState.step}: ${e.message}`, true);
+    return;
+  }
+  if (viewerError) setStatus(`Live · step ${lastState.step} · ${viewerError}`, true);
+  else setStatus(`Live · step ${lastState.step} · drag to orbit`);
+}
+
+// Errors anywhere on the page (e.g. Three.js failing to load) go to the status box
+window.addEventListener("error", (e) => { viewerError = `3D view failed: ${e.message}`; });
+window.addEventListener("unhandledrejection", (e) => { viewerError = `3D view failed: ${e.reason}`; });
+
+window.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() !== "t") return;
+  showTrue = !showTrue;
+  document.getElementById("legendTitle").textContent = showTrue ? "Tiles: true hidden status" : "Tiles: what the farmer knows";
+  if (lastState) draw(lastState);
+});
+
+if (location.protocol === "file:") {
+  // Browsers block fetch() from file:// pages, so the page must come from the server
+  setStatus("Opened as a file, so state.json cannot be read. Run `uv run main.py` and use the http://127.0.0.1:… link it prints.", true);
+} else {
+  setInterval(poll, 250);
+  poll();
+}
+</script>
 
 <script type="module">
 import * as THREE from "three";
@@ -267,19 +366,11 @@ function playEffect(actionName, at) {
   effects.push({ ring, age: 0 });
 }
 
-// ---------- apply state ----------
-let showTrue = false;
-let lastState = null;
+// ---------- apply state (called by the plain script above) ----------
 let lastStep = -1;
 const farmerTarget = new THREE.Vector3();
 
-function fmt(n, d = 1) { return Number(n).toFixed(d); }
-function signed(el, v) {
-  el.textContent = (v > 0 ? "+" : "") + fmt(v, 2);
-  el.className = v > 0 ? "pos" : v < 0 ? "neg" : "";
-}
-
-function applyState(state) {
+function draw3d(state, showTrue) {
   const cropKey = state.plots.map((p) => p.crop).join(",");
   if (cropKey !== lastCrops) { buildField(state); lastCrops = cropKey; lastStep = -1; }
 
@@ -298,53 +389,11 @@ function applyState(state) {
   if (state.step < lastStep || lastStep < 0) farmer.position.copy(farmerTarget); // new episode: jump
   if (state.step !== lastStep && state.step > 0) playEffect(state.last_action, farmerTarget);
   lastStep = state.step;
-
-  document.getElementById("day").textContent = `${state.day} / ${state.season_days}` +
-    (state.day >= state.sell_from_day ? "  · market open" : "");
-  document.getElementById("dayfill").style.width = `${(100 * state.day) / state.season_days}%`;
-  document.getElementById("sellmark").style.left = `${(100 * state.sell_from_day) / state.season_days}%`;
-  document.getElementById("budget").textContent = `${Math.round(state.budget).toLocaleString()} RWF`;
-  document.getElementById("temp").textContent = `${fmt(state.temperature)} °C`;
-  document.getElementById("price").textContent = `${Math.round(state.price)} RWF/kg`;
-  document.getElementById("health").textContent = `${state.healthy} / ${state.infected}`;
-  document.getElementById("action").textContent = state.last_action ?? "–";
-  signed(document.getElementById("reward"), state.last_reward);
-  signed(document.getElementById("cum"), state.cumulative_reward);
-
-  const banner = document.getElementById("banner");
-  if (state.end_reason) {
-    const ok = state.end_reason === "sold";
-    banner.style.display = "block";
-    banner.style.color = ok ? "var(--good)" : "var(--bad)";
-    banner.textContent = ok
-      ? `Harvest sold · ${state.healthy} healthy plots · total reward ${fmt(state.cumulative_reward, 1)}`
-      : `Episode over: ${state.end_reason}`;
-  } else {
-    banner.style.display = "none";
-  }
 }
 
-async function poll() {
-  const statusEl = document.getElementById("status");
-  try {
-    const res = await fetch(`state.json?t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) throw new Error(res.status);
-    lastState = await res.json();
-    applyState(lastState);
-    statusEl.textContent = `Live · step ${lastState.step} · drag to orbit`;
-  } catch (e) {
-    statusEl.textContent = "Waiting for simulation…";
-  }
-}
-setInterval(poll, 250);
-poll();
+window.farm3d = { draw: draw3d };
+if (lastState) draw3d(lastState, showTrue);  // draw the state we already have
 
-window.addEventListener("keydown", (e) => {
-  if (e.key.toLowerCase() !== "t") return;
-  showTrue = !showTrue;
-  document.getElementById("legendTitle").textContent = showTrue ? "Tiles: true hidden status" : "Tiles: what the farmer knows";
-  if (lastState) applyState(lastState);
-});
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();

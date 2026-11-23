@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+*.egg-info
+.pytest_cache/
+
+# uv virtual env
+.venv
+
+# written live by the viewer, not part of the repo
+assets/state.json

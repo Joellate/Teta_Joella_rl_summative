@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FarmEase Field View</title>
+<style>
+  :root {
+    --panel: rgba(18, 28, 22, 0.78);
+    --text: #eef5ee;
+    --muted: #a9bcae;
+    --accent: #ffd166;
+    --good: #7bd88f;
+    --bad: #ff7a6b;
+  }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe6f2; font-family: system-ui, "Segoe UI", sans-serif; color: var(--text); }
+  canvas { display: block; }
+  .panel { position: absolute; background: var(--panel); backdrop-filter: blur(6px); border-radius: 12px; padding: 14px 16px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+  #hud { top: 16px; left: 16px; min-width: 240px; }
+  #hud h1 { margin: 0 0 10px; font-size: 15px; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
+  .row { display: flex; justify-content: space-between; gap: 18px; font-size: 14px; line-height: 1.75; }
+  .row span:first-child { color: var(--muted); }
+  .row span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .sep { height: 1px; background: rgba(255,255,255,.12); margin: 8px 0; }
+  #daybar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.15); margin: 6px 0 10px; position: relative; overflow: hidden; }
+  #dayfill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--accent); transition: width .3s; }
+  #sellmark { position: absolute; top: 0; bottom: 0; left: 66.6%; width: 2px; background: #fff; opacity: .7; }
+  #legend { bottom: 16px; left: 16px; font-size: 13px; }
+  .key { display: flex; align-items: center; gap: 8px; line-height: 1.8; }
+  .swatch { width: 14px; height: 14px; border-radius: 3px; }
+  #legend .hint { color: var(--muted); margin-top: 6px; font-size: 12px; }
+  #banner { top: 16px; left: 50%; transform: translateX(-50%); font-size: 18px; font-weight: 700; display: none; text-align: center; }
+  #status { bottom: 16px; right: 16px; font-size: 12px; color: var(--muted); }
+  .pos { color: var(--good); } .neg { color: var(--bad); }
+  @media (max-width: 640px) {
+    #hud { min-width: 0; left: 8px; top: 8px; padding: 10px 12px; }
+    .row { font-size: 12px; }
+    #legend { display: none; }
+  }
+</style>
+<script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  } }
+</script>
+</head>
+<body>
+<div id="hud" class="panel">
+  <h1>FarmEase · Season advisor</h1>
+  <div class="row"><span>Day</span><span id="day">–</span></div>
+  <div id="daybar"><div id="dayfill"></div><div id="sellmark" title="Market opens (day 20)"></div></div>
+  <div class="row"><span>Budget</span><span id="budget">–</span></div>
+  <div class="row"><span>Temperature</span><span id="temp">–</span></div>
+  <div class="row"><span>Buyer price</span><span id="price">–</span></div>
+  <div class="row"><span>Healthy / infected</span><span id="health">–</span></div>
+  <div class="sep"></div>
+  <div class="row"><span>Last action</span><span id="action">–</span></div>
+  <div class="row"><span>Reward</span><span id="reward">–</span></div>
+  <div class="row"><span>Cumulative</span><span id="cum">–</span></div>
+</div>
+
+<div id="banner" class="panel"></div>
+
+<div id="legend" class="panel">
+  <div id="legendTitle" style="font-weight:600;margin-bottom:4px">Tiles: what the farmer knows</div>
+  <div class="key"><div class="swatch" style="background:#9aa0a6"></div>Unknown</div>
+  <div class="key"><div class="swatch" style="background:#5cbf60"></div>Healthy</div>
+  <div class="key"><div class="swatch" style="background:#f08c2e"></div>Fungal / pest</div>
+  <div class="key"><div class="swatch" style="background:#8e5cc7"></div>Viral</div>
+  <div class="key"><div class="swatch" style="background:#2bb3a6"></div>Treated</div>
+  <div class="hint">Leaf colour shows the true (hidden) status.<br>Press <b>T</b> to colour tiles by true status.</div>
+</div>
+<div id="status" class="panel">Waiting for simulation…</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// ---------- colours ----------
+const TILE_COLORS = {
+  unknown: 0x9aa0a6, healthy: 0x5cbf60, fungal: 0xf08c2e, viral: 0x8e5cc7, treated: 0x2bb3a6,
+};
+const LEAF_COLORS = {          // true status shown on the plants themselves
+  healthy: 0x3f9b3f, treated: 0x3f9b3f, fungal: 0x8a5a2b, viral: 0xc8c24a,
+};
+const SPACING = 1.12;
+
+// ---------- scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfe6f2);
+scene.fog = new THREE.Fog(0xcfe6f2, 12, 40);
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(4.5, 7.5, 8.5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0, 0.3);
+controls.maxPolarAngle = Math.PI * 0.45;
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x6b5a3a, 0.9));
+const sun = new THREE.DirectionalLight(0xfff1d6, 1.6);
+sun.position.set(5, 10, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6 });
+scene.add(sun);
+
+// red-brown Rwandan soil around the field
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(60, 48),
+  new THREE.MeshStandardMaterial({ color: 0x9c6b45, roughness: 1 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.11;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ---------- helpers ----------
+function worldPos(x, y) {
+  return new THREE.Vector3((x - 2) * SPACING, 0, (y - 2) * SPACING);
+}
+function std(color, extra = {}) {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
+}
+function mesh(geo, mat, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+// ---------- crops (one small group per plot) ----------
+function makeCrop(crop, leafMat) {
+  const g = new THREE.Group();
+  const stem = std(0x6f8f3a);
+  const spots = [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]];
+  for (const [sx, sz] of spots) {
+    if (crop === "maize") {
+      g.add(mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.6, 6), stem, sx, 0.3, sz));
+      for (let k = 0; k < 3; k++) {
+        const leaf = mesh(new THREE.BoxGeometry(0.28, 0.015, 0.06), leafMat, sx, 0.2 + k * 0.13, sz);
+        leaf.rotation.set(0.0, k * 2.1, 0.5);
+        g.add(leaf);
+      }
+      g.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.1, 6), std(0xe8c547), sx + 0.04, 0.42, sz));
+    } else if (crop === "potato") {
+      const bush = mesh(new THREE.SphereGeometry(0.15, 10, 8), leafMat, sx, 0.08, sz);
+      bush.scale.y = 0.65;
+      g.add(bush);
+    } else if (crop === "bean") {
+      g.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.45, 5), std(0x8b6b4a), sx, 0.22, sz));
+      for (let k = 0; k < 3; k++) {
+        g.add(mesh(new THREE.SphereGeometry(0.06, 8, 6), leafMat, sx + (k - 1) * 0.04, 0.12 + k * 0.12, sz));
+      }
+    } else { // cassava: woody stem with a crown of long leaves
+      g.add(mesh(new THREE.CylinderGeometry(0.02, 0.03, 0.45, 6), std(0x8c7a5b), sx, 0.22, sz));
+      for (let k = 0; k < 5; k++) {
+        // five long leaves spreading out from the top like a hand
+        const angle = (k * Math.PI * 2) / 5;
+        const leaf = mesh(new THREE.BoxGeometry(0.2, 0.012, 0.05), leafMat,
+          sx + Math.cos(angle) * 0.09, 0.47, sz - Math.sin(angle) * 0.09);
+        leaf.rotation.set(0, angle, -0.35);
+        g.add(leaf);
+      }
+    }
+  }
+  return g;
+}
+
+// ---------- buyer / cooperative stall ----------
+function makeStall() {
+  const g = new THREE.Group();
+  const wood = std(0x7a5233);
+  g.add(mesh(new THREE.BoxGeometry(0.75, 0.28, 0.35), wood, 0, 0.14, 0.12));
+  for (const [px, pz] of [[-0.38, -0.25], [0.38, -0.25], [-0.38, 0.3], [0.38, 0.3]]) {
+    g.add(mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.75, 6), wood, px, 0.37, pz));
+  }
+  const roof = mesh(new THREE.BoxGeometry(0.95, 0.05, 0.75), std(0xd94f3d), 0, 0.77, 0.03);
+  roof.rotation.x = -0.15;
+  g.add(roof);
+  // produce on the counter
+  const produce = [0xe8c547, 0xc89b5c, 0x6aa84f];
+  produce.forEach((c, k) => g.add(mesh(new THREE.SphereGeometry(0.07, 8, 6), std(c), -0.2 + k * 0.2, 0.34, 0.12)));
+  // a floating label
+  const canvas = document.createElement("canvas");
+  canvas.width = 256; canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "rgba(18,28,22,.85)"; ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = "#ffd166"; ctx.font = "bold 30px system-ui"; ctx.textAlign = "center";
+  ctx.fillText("Cooperative", 128, 43);
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas) }));
+  label.scale.set(0.9, 0.22, 1);
+  label.position.set(0, 1.1, 0);
+  g.add(label);
+  return g;
+}
+
+// ---------- farmer ----------
+function makeFarmer() {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.38, 10), std(0x2f6fb3), 0, 0.3, 0));
+  g.add(mesh(new THREE.SphereGeometry(0.09, 12, 10), std(0x6b4423), 0, 0.57, 0));
+  g.add(mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 16), std(0xd8b76a), 0, 0.64, 0));
+  g.add(mesh(new THREE.ConeGeometry(0.1, 0.1, 12), std(0xd8b76a), 0, 0.69, 0));
+  // phone in hand (the FarmEase app!)
+  g.add(mesh(new THREE.BoxGeometry(0.05, 0.08, 0.01), std(0x222222), 0.13, 0.33, 0.06));
+  return g;
+}
+
+// ---------- build field ----------
+const tiles = [];
+const cropGroups = [];
+const leafMats = [];
+let lastCrops = "";
+const field = new THREE.Group();
+scene.add(field);
+const farmer = makeFarmer();
+scene.add(farmer);
+let stall = null;
+
+function buildField(state) {
+  field.clear();
+  tiles.length = 0; cropGroups.length = 0; leafMats.length = 0;
+  state.plots.forEach((plot) => {
+    const p = worldPos(plot.x, plot.y);
+    const tile = mesh(new THREE.BoxGeometry(1, 0.2, 1), std(TILE_COLORS.unknown, { roughness: 0.95 }), p.x, -0.1, p.z);
+    field.add(tile);
+    tiles.push(tile);
+    const leaf = std(LEAF_COLORS.healthy);
+    leafMats.push(leaf);
+    if (plot.crop === "market") {
+      stall = makeStall();
+      stall.position.copy(p);
+      field.add(stall);
+      cropGroups.push(null);
+    } else {
+      const g = makeCrop(plot.crop, leaf);
+      g.position.copy(p);
+      field.add(g);
+      cropGroups.push(g);
+    }
+  });
+}
+
+// ---------- action effect: an expanding ring ----------
+const EFFECT_COLORS = { scout: 0xffffff, spray: 0x7fd4ff, uproot: 0xc08a4a, harvest: 0xffd166 };
+const effects = [];
+function playEffect(actionName, at) {
+  const key = Object.keys(EFFECT_COLORS).find((k) => actionName && actionName.startsWith(k));
+  if (!key) return;
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.2, 0.28, 32),
+    new THREE.MeshBasicMaterial({ color: EFFECT_COLORS[key], transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(at.x, 0.05, at.z);
+  scene.add(ring);
+  effects.push({ ring, age: 0 });
+}
+
+// ---------- apply state ----------
+let showTrue = false;
+let lastState = null;
+let lastStep = -1;
+const farmerTarget = new THREE.Vector3();
+
+function fmt(n, d = 1) { return Number(n).toFixed(d); }
+function signed(el, v) {
+  el.textContent = (v > 0 ? "+" : "") + fmt(v, 2);
+  el.className = v > 0 ? "pos" : v < 0 ? "neg" : "";
+}
+
+function applyState(state) {
+  const cropKey = state.plots.map((p) => p.crop).join(",");
+  if (cropKey !== lastCrops) { buildField(state); lastCrops = cropKey; lastStep = -1; }
+
+  state.plots.forEach((plot, i) => {
+    const key = showTrue ? plot.status : plot.known;
+    tiles[i].material.color.setHex(TILE_COLORS[key]);
+    leafMats[i].color.setHex(LEAF_COLORS[plot.status]);
+    if (cropGroups[i]) {
+      // sick plants droop a little
+      const sick = plot.status === "fungal" || plot.status === "viral";
+      cropGroups[i].scale.y = sick ? 0.75 : 1.0;
+    }
+  });
+
+  farmerTarget.copy(worldPos(state.agent.x, state.agent.y));
+  if (state.step < lastStep || lastStep < 0) farmer.position.copy(farmerTarget); // new episode: jump
+  if (state.step !== lastStep && state.step > 0) playEffect(state.last_action, farmerTarget);
+  lastStep = state.step;
+
+  document.getElementById("day").textContent = `${state.day} / ${state.season_days}` +
+    (state.day >= state.sell_from_day ? "  · market open" : "");
+  document.getElementById("dayfill").style.width = `${(100 * state.day) / state.season_days}%`;
+  document.getElementById("sellmark").style.left = `${(100 * state.sell_from_day) / state.season_days}%`;
+  document.getElementById("budget").textContent = `${Math.round(state.budget).toLocaleString()} RWF`;
+  document.getElementById("temp").textContent = `${fmt(state.temperature)} °C`;
+  document.getElementById("price").textContent = `${Math.round(state.price)} RWF/kg`;
+  document.getElementById("health").textContent = `${state.healthy} / ${state.infected}`;
+  document.getElementById("action").textContent = state.last_action ?? "–";
+  signed(document.getElementById("reward"), state.last_reward);
+  signed(document.getElementById("cum"), state.cumulative_reward);
+
+  const banner = document.getElementById("banner");
+  if (state.end_reason) {
+    const ok = state.end_reason === "sold";
+    banner.style.display = "block";
+    banner.style.color = ok ? "var(--good)" : "var(--bad)";
+    banner.textContent = ok
+      ? `Harvest sold · ${state.healthy} healthy plots · total reward ${fmt(state.cumulative_reward, 1)}`
+      : `Episode over: ${state.end_reason}`;
+  } else {
+    banner.style.display = "none";
+  }
+}
+
+async function poll() {
+  const statusEl = document.getElementById("status");
+  try {
+    const res = await fetch(`state.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    lastState = await res.json();
+    applyState(lastState);
+    statusEl.textContent = `Live · step ${lastState.step} · drag to orbit`;
+  } catch (e) {
+    statusEl.textContent = "Waiting for simulation…";
+  }
+}
+setInterval(poll, 250);
+poll();
+
+window.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() !== "t") return;
+  showTrue = !showTrue;
+  document.getElementById("legendTitle").textContent = showTrue ? "Tiles: true hidden status" : "Tiles: what the farmer knows";
+  if (lastState) applyState(lastState);
+});
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ---------- animation loop ----------
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  const t = clock.elapsedTime;
+  farmer.position.lerp(farmerTarget, Math.min(1, dt * 8));
+  // small hop while walking
+  const moving = Math.hypot(farmer.position.x - farmerTarget.x, farmer.position.z - farmerTarget.z) > 0.02;
+  farmer.position.y = moving ? Math.abs(Math.sin(t * 12)) * 0.05 : 0;
+  for (let i = effects.length - 1; i >= 0; i--) {
+    const fx = effects[i];
+    fx.age += dt;
+    fx.ring.scale.setScalar(1 + fx.age * 3);
+    fx.ring.material.opacity = Math.max(0, 0.9 - fx.age * 1.5);
+    if (fx.age > 0.6) { scene.remove(fx.ring); effects.splice(i, 1); }
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>

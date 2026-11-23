@@ -68,7 +68,11 @@ WRONG_SPRAY = -2.0
 UPROOT_HEALTHY = -3.0
 UPROOT_FUNGAL = -1.0  # removes the disease but was the wrong (expensive) treatment
 INFECTED_PER_DAY = -0.5
-FAIL_PENALTY = -10.0
+SEASON_OVER_PENALTY = -10.0  # reached day 30 without selling
+# Going bankrupt loses the farm. It must cost more than finishing a bad season,
+# otherwise an agent learns to spend itself bankrupt on day 1 to skip the
+# daily disease penalties (that is what happened with -10).
+BANKRUPT_PENALTY = -50.0
 
 OBS_SIZE = 6 + NUM_PLOTS * NUM_KNOWLEDGE  # 131
 
@@ -180,7 +184,7 @@ class FarmEaseEnv(gym.Env):
         # WAIT, or an action that does nothing here, only costs the step penalty
 
         if self.budget < 0 and not terminated:
-            reward += FAIL_PENALTY
+            reward += BANKRUPT_PENALTY
             terminated = True
             self.end_reason = "bankrupt"
 
@@ -188,7 +192,7 @@ class FarmEaseEnv(gym.Env):
         if not terminated and self.step_count % ACTIONS_PER_DAY == 0:
             reward += self._end_of_day()
             if self.day >= SEASON_DAYS:
-                reward += FAIL_PENALTY
+                reward += SEASON_OVER_PENALTY
                 truncated = True
                 self.end_reason = "season over without selling"
 

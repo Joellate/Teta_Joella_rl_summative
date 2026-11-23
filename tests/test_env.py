@@ -103,7 +103,7 @@ def test_bankrupt_terminates():
             break
     assert terminated
     assert info["end_reason"] == "bankrupt"
-    assert reward <= -10
+    assert reward <= -50
 
 
 def test_treatment_reward_signs():

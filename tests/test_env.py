@@ -32,7 +32,7 @@ def make_env(seed=0):
 
 def test_reset_shapes_and_start_state():
     env, obs, info = make_env()
-    assert obs.shape == (OBS_SIZE,) == (131,)
+    assert obs.shape == (OBS_SIZE,) == (136,)
     assert obs.dtype == np.float32
     assert env.observation_space.contains(obs)
     assert (env.agent_x, env.agent_y) == (0, 0)
@@ -145,3 +145,19 @@ def test_state_dict_is_json_and_rebuilds_obs():
     text = json.dumps(state)  # must not raise
     assert np.array_equal(observation_from_state(json.loads(text)), obs)
     assert len(FarmEaseEnv.action_meanings()) == env.action_space.n == 9
+
+
+def test_scout_flags_sick_plots_and_mostly_names_the_disease():
+    env, _, _ = make_env()
+    here = plot_index(0, 0)
+    labels = {"fungal": 0, "viral": 0, "healthy": 0}
+    for _ in range(500):
+        env.status[here] = FUNGAL
+        env._scout(here)
+        labels[env.get_state_dict()["plots"][here]["known"]] += 1
+    assert labels["healthy"] == 0  # a sick plot is never called healthy
+    assert 0.7 < labels["fungal"] / 500 < 0.9  # about 80% right disease
+
+    env.status[here] = HEALTHY
+    env._scout(here)
+    assert env.get_state_dict()["plots"][here]["known"] == "healthy"

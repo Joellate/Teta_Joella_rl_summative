@@ -23,7 +23,7 @@ ACTIONS_PER_DAY = 6
 MAX_STEPS = SEASON_DAYS * ACTIONS_PER_DAY  # 180
 SELL_FROM_DAY = 20
 KNOWLEDGE_EXPIRY_DAYS = 3  # a photo diagnosis is trusted for 3 days
-SCOUT_ACCURACY = 0.8  # target accuracy of the FarmEase image model
+SCOUT_ACCURACY = 0.8  # disease-type accuracy target of the FarmEase image model
 
 START_BUDGET = 50_000  # RWF
 SPRAY_COST = 1_000  # RWF per plot (pesticide for one small plot)
@@ -74,7 +74,9 @@ SEASON_OVER_PENALTY = -10.0  # reached day 30 without selling
 # daily disease penalties (that is what happened with -10).
 BANKRUPT_PENALTY = -50.0
 
-OBS_SIZE = 6 + NUM_PLOTS * NUM_KNOWLEDGE  # 131
+# 6 scalars + what the farmer knows about the plot they stand on (5)
+# + what they know about every plot (25 x 5) = 136
+OBS_SIZE = 6 + NUM_KNOWLEDGE + NUM_PLOTS * NUM_KNOWLEDGE
 
 
 def plot_index(x, y):
@@ -88,7 +90,7 @@ def spread_probability(temperature):
 
 
 def observation_from_state(state):
-    """Build the 131-value observation from a state dict (see get_state_dict).
+    """Build the 136-value observation from a state dict (see get_state_dict).
 
     Kept as a plain function so the mobile app backend can turn its saved JSON
     state into model input without creating an environment.
@@ -100,9 +102,17 @@ def observation_from_state(state):
     obs[3] = np.clip(state["budget"] / START_BUDGET, 0.0, 1.0)
     obs[4] = (state["temperature"] - TEMP_MIN) / (TEMP_MAX - TEMP_MIN)
     obs[5] = (state["price"] - PRICE_MIN) / (PRICE_MAX - PRICE_MIN)
+
+    # The plot under the farmer's feet gets its own copy: it is what the app
+    # screen shows after a photo, and it saves the network from having to work
+    # out which of the 25 blocks matches its (x, y).
+    here = plot_index(state["agent"]["x"], state["agent"]["y"])
+    obs[6 + KNOWLEDGE_NAMES.index(state["plots"][here]["known"])] = 1.0
+
+    start = 6 + NUM_KNOWLEDGE
     for i, plot in enumerate(state["plots"]):
         known = KNOWLEDGE_NAMES.index(plot["known"])
-        obs[6 + i * NUM_KNOWLEDGE + known] = 1.0
+        obs[start + i * NUM_KNOWLEDGE + known] = 1.0
     return obs
 
 
@@ -224,13 +234,19 @@ class FarmEaseEnv(gym.Env):
     # ------------------------------------------------------------------
 
     def _scout(self, i):
-        """Photo diagnosis: right 80% of the time, otherwise a wrong label."""
-        true_known = self.status[i] + 1  # hidden status -> knowledge code
-        if self.np_random.random() < SCOUT_ACCURACY:
-            self.known[i] = true_known
+        """Photo diagnosis of plot i.
+
+        Sick vs healthy is always read correctly, but 20% of the time the model
+        names the wrong disease (fungal <-> viral), so a treatment can still be
+        the wrong one.
+        """
+        status = self.status[i]
+        if status == FUNGAL and self.np_random.random() >= SCOUT_ACCURACY:
+            self.known[i] = K_VIRAL
+        elif status == VIRAL and self.np_random.random() >= SCOUT_ACCURACY:
+            self.known[i] = K_FUNGAL
         else:
-            wrong = [k for k in (K_HEALTHY, K_FUNGAL, K_VIRAL, K_TREATED) if k != true_known]
-            self.known[i] = self.np_random.choice(wrong)
+            self.known[i] = status + 1  # hidden status -> knowledge code
         self.scouted_day[i] = self.day
 
     def _spray(self, i):

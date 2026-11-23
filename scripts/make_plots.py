@@ -27,6 +27,7 @@ LABELS = {"dqn": "DQN", "reinforce": "REINFORCE", "ppo": "PPO", "a2c": "A2C"}
 COLORS = {"dqn": "#2a78d6", "reinforce": "#eb6834", "ppo": "#1baf7a", "a2c": "#eda100"}
 TEXT, MUTED, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 SMOOTH = 50  # episodes in the rolling mean
+WAIT_AND_SELL = -69.1  # from scripts/baselines.py on the same 20 seeds
 
 # Columns shown in each results table (besides run, note and the eval columns)
 TABLE_COLUMNS = {
@@ -101,7 +102,7 @@ def new_figure(title, xlabel, ylabel, size=(9, 5)):
     fig, ax = plt.subplots(figsize=size, dpi=150)
     fig.patch.set_facecolor(SURFACE)
     ax.set_facecolor(SURFACE)
-    ax.set_title(title, loc="left", fontsize=13, color=TEXT, pad=12, fontweight="bold")
+    ax.set_title(title, loc="left", fontsize=13, color=TEXT, pad=22, fontweight="bold")
     ax.set_xlabel(xlabel, color=MUTED)
     ax.set_ylabel(ylabel, color=MUTED)
     ax.grid(True, axis="y", color=GRID, linewidth=0.8)
@@ -197,7 +198,7 @@ def plot_entropy(best):
     save(fig, "pg_entropy.png")
 
 
-def bar_chart(values, errors, title, ylabel, name, value_text, note=None):
+def bar_chart(values, errors, title, ylabel, name, value_text, note=None, reference=None):
     fig, ax = new_figure(title, "", ylabel, size=(8, 5))
     x = np.arange(len(ALGOS))
     bars = ax.bar(
@@ -226,8 +227,13 @@ def bar_chart(values, errors, title, ylabel, name, value_text, note=None):
             fontsize=9,
             color=TEXT,
         )
+    if reference:
+        value, label = reference
+        ax.axhline(value, color=MUTED, linestyle="--", linewidth=1, label=label)
+        ax.legend(frameon=False, loc="lower right", labelcolor=TEXT, fontsize=9)
     if note:
-        ax.text(0.99, 0.02, note, transform=ax.transAxes, ha="right", va="bottom", color=MUTED, fontsize=9)
+        # Under the title, where it cannot collide with bars
+        ax.text(0.0, 1.0, note, transform=ax.transAxes, ha="left", va="bottom", color=MUTED, fontsize=9)
     save(fig, name)
 
 
@@ -251,11 +257,12 @@ def plot_generalization(best):
     bar_chart(
         means,
         stds,
-        "Generalization: greedy policy on 20 unseen field layouts",
+        "Generalization: 20 unseen field layouts",
         "mean episode reward (± std)",
         "generalization.png",
         texts,
-        note="seeds 10000-10019, never used in training",
+        note="seeds 10000-10019, never used in training · DQN greedy, policy-gradient methods sample their policy",
+        reference=(WAIT_AND_SELL, f"wait-and-sell baseline ({WAIT_AND_SELL})"),
     )
 
 
@@ -275,20 +282,27 @@ def format_value(value):
 def write_tables(all_runs, best):
     lines = ["# Hyperparameter results", ""]
     lines.append(
-        "Each run trained for the same number of frames on the same seed. "
-        "Evaluation is the greedy policy on 20 unseen seeds (10000-10019). "
+        "Each run trained for 307,200 frames on the same seed. "
+        "Evaluation uses 20 unseen seeds (10000-10019) and the plain (unshaped) reward. "
+        "DQN acts greedily; REINFORCE, PPO and A2C sample from their policy (the greedy "
+        "argmax score is shown for comparison). "
         "Success = harvest sold before day 30. **Bold** = best run."
     )
     for algo in ALGOS:
         cols = TABLE_COLUMNS[algo]
         lines += ["", f"## {LABELS[algo]}", ""]
-        lines.append("| Run | Change | " + " | ".join(cols) + " | Mean eval reward | Success rate |")
-        lines.append("|---" * (len(cols) + 4) + "|")
+        extra = ["Mean eval reward", "Success rate"]
+        if algo != "dqn":
+            extra.append("Greedy reward")
+        lines.append("| Run | Change | " + " | ".join(cols + extra) + " |")
+        lines.append("|---" * (len(cols) + 2 + len(extra)) + "|")
         for run in all_runs[algo]:
             hp = run["hyperparameters"]
             ev = run["eval"]
             cells = [run["run"].replace("run_", ""), hp["note"]] + [format_value(hp[c]) for c in cols]
             cells += [f"{ev['mean_reward']:.2f} ± {ev['std_reward']:.2f}", f"{ev['success_rate']:.0%}"]
+            if algo != "dqn":
+                cells.append(f"{ev['greedy']['mean_reward']:.2f}")
             if run is best[algo]:
                 cells = [f"**{c}**" for c in cells]
             lines.append("| " + " | ".join(cells) + " |")

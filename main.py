@@ -77,36 +77,80 @@ def explain_ending(env):
     return short, detail
 
 
-def play_episode(env, net, sample, seed, label, delay, render):
-    """Play one season with printed steps; the viewer updates on every env.step."""
-    env.reset(seed=seed)
+MOVES = ACTION_NAMES[:4]  # north, south, west, east
+
+
+def play_episode(env, net, sample, seed, label, delay, render, wait_for_page=False):
+    """Play one season, printing every step. Returns a dict with the episode's numbers."""
+    env.reset(seed=seed)  # the first reset also starts the viewer and opens the browser
     env.set_viewer_info(episode=label, finished=None)
+    if wait_for_page:
+        time.sleep(2.0)  # let the page load before the farmer starts moving
     generator = torch.Generator().manual_seed(seed)  # repeatable sampling
+    counts = {name: 0 for name in ACTION_NAMES}
+    edge_bumps = 0  # moves into the field edge, which leave him where he is
+
     print(f"=== {label} (seed {seed}) ===")
-    print(f"{'step':>4} {'day':>3} {'pos':>6}  {'action':<24} {'reward':>7} {'budget':>8} {'total':>8}")
+    print(f"{'step':>4} {'day':>3}  {'position':<14} {'action':<24} {'reward':>7}")
     done = False
     while not done:
+        before = (env.agent_x, env.agent_y)
         # The agent only sees the same JSON state the app would store
         action_name = recommend(env.get_state_dict(), net, sample, generator)
         _, reward, terminated, truncated, _ = env.step(ACTION_NAMES.index(action_name))
         done = terminated or truncated
-        pos = f"({env.agent_x},{env.agent_y})"
-        print(
-            f"{env.step_count:4d} {env.day:3d} {pos:>6}  {action_name:<24} "
-            f"{reward:7.2f} {env.budget:8.0f} {env.cumulative_reward:8.2f}"
-        )
+        after = (env.agent_x, env.agent_y)
+        counts[action_name] += 1
+        if action_name in MOVES and after == before:
+            edge_bumps += 1
+        move = f"({before[0]},{before[1]})->({after[0]},{after[1]})"
+        print(f"{env.step_count:4d} {env.day:3d}  {move:<14} {action_name:<24} {reward:7.2f}")
         if render:
             time.sleep(delay)  # the page polls 4x a second, so it sees every step
 
     short, detail = explain_ending(env)
     env.set_viewer_info(finished=f"{label} finished: {short}")
-    print(f"{label} finished: {detail}")
-    print(f"Total reward: {env.cumulative_reward:.2f}\n")
+    result = {
+        "label": label,
+        "end": short,
+        "sold_day": env.day if env.end_reason == "sold" else None,
+        "reward": env.cumulative_reward,
+        "scouts": counts[ACTION_NAMES[4]],
+        "sprays": counts[ACTION_NAMES[5]],
+        "uproots": counts[ACTION_NAMES[6]],
+        "healthy": env.count_healthy(),
+        "infected": env.count_infected(),
+    }
+
+    print(f"\n{label} finished: {detail}")
+    print("  actions picked: " + ", ".join(f"{name} {n}" for name, n in counts.items()))
+    print(f"  moves that hit the field edge (no movement): {edge_bumps}")
+    sold = f"day {result['sold_day']}" if result["sold_day"] is not None else "not sold"
+    print(
+        f"  end: {short} | sold: {sold} | total reward {result['reward']:.2f} | "
+        f"scouts {result['scouts']}, sprays {result['sprays']}, uproots {result['uproots']} | "
+        f"plots at the end: {result['healthy']} healthy, {result['infected']} infected\n"
+    )
+    return result
+
+
+def print_summary(results):
+    print(f"=== Summary of {len(results)} episodes ===")
+    print(f"{'episode':<14} {'end':<15} {'sold':>5} {'reward':>8} {'scout':>6} {'spray':>6} {'uproot':>7} {'healthy':>8} {'infected':>9}")
+    for r in results:
+        sold = str(r["sold_day"]) if r["sold_day"] is not None else "-"
+        print(
+            f"{r['label']:<14} {r['end']:<15} {sold:>5} {r['reward']:8.2f} {r['scouts']:6d} "
+            f"{r['sprays']:6d} {r['uproots']:7d} {r['healthy']:8d} {r['infected']:9d}"
+        )
+    rewards = [r["reward"] for r in results]
+    sold = sum(r["sold_day"] is not None for r in results)
+    print(f"mean reward {np.mean(rewards):.2f} | sold in {sold}/{len(results)} episodes\n")
 
 
 def evaluate_model(net, sample, seeds):
-    """Play without the viewer and summarise: mean reward, success rate, selling day."""
-    rewards, selling_days = [], []
+    """Play without the viewer and summarise the results."""
+    rewards, selling_days, infected_at_sale = [], [], []
     for seed in seeds:
         env = FarmEaseEnv()
         env.reset(seed=seed)
@@ -119,11 +163,13 @@ def evaluate_model(net, sample, seeds):
         rewards.append(env.cumulative_reward)
         if env.end_reason == "sold":
             selling_days.append(env.day)
+            infected_at_sale.append(env.count_infected())
     print(f"{len(seeds)} episodes (seeds {seeds[0]}-{seeds[-1]}):")
-    print(f"  mean reward   {np.mean(rewards):.2f} ± {np.std(rewards):.2f}")
-    print(f"  success rate  {len(selling_days) / len(seeds):.0%} (sold before day 30)")
+    print(f"  mean reward        {np.mean(rewards):.2f} ± {np.std(rewards):.2f}")
+    print(f"  success rate       {len(selling_days) / len(seeds):.0%} (sold before day 30)")
     if selling_days:
-        print(f"  selling day   {np.mean(selling_days):.1f} on average")
+        print(f"  selling day        {np.mean(selling_days):.1f} on average")
+        print(f"  infected at sale   {np.mean(infected_at_sale):.1f} plots on average (of 24)")
 
 
 def main():
@@ -131,7 +177,7 @@ def main():
     parser.add_argument("--algo", choices=ALGOS, help="use the best run of this algorithm only")
     parser.add_argument("--seed", type=int, default=10_000, help="field layout (10000+ were never seen in training)")
     parser.add_argument("--episodes", type=int, default=3, help="seasons to play back to back")
-    parser.add_argument("--delay", type=float, default=0.3, help="seconds between steps, so the page (polling 4x a second) sees each one")
+    parser.add_argument("--delay", type=float, default=0.4, help="seconds between steps, so the walk is easy to follow")
     parser.add_argument("--no-render", action="store_true", help="skip the 3D viewer")
     parser.add_argument("--eval", action="store_true", help="play 20 unseen seasons without the viewer and print a summary")
     args = parser.parse_args()
@@ -153,13 +199,16 @@ def main():
 
     render = not args.no_render
     env = FarmEaseEnv(render_mode="human" if render else None)
+    results = []
     try:
         for episode in range(args.episodes):
             label = f"Episode {episode + 1}/{args.episodes}"
-            play_episode(env, net, sample, args.seed + episode, label, args.delay, render)
+            first = episode == 0
+            result = play_episode(env, net, sample, args.seed + episode, label, args.delay, render, render and first)
+            results.append(result)
             if render:
-                # Let the page load (first episode) or show the result (later ones)
-                time.sleep(2.0)
+                time.sleep(2.0)  # show the result before the next season starts
+        print_summary(results)
     except KeyboardInterrupt:
         print("\nStopped by user.")
     except Exception:

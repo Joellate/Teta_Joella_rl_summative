@@ -34,6 +34,7 @@ class ViewerHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.split("?")[0] == STATE_URL:
+            self.viewer.page_connected.set()  # the page is open and polling
             body = self.viewer.state_json().encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -65,6 +66,7 @@ class FarmViewer:
         # e.g. {"episode": "Episode 2/3"} or {"error": "..."}
         self.extra = {}
         self.lock = threading.Lock()
+        self.page_connected = threading.Event()  # set on the page's first poll
         self.update(first_state)  # the page has something to show straight away
 
         handler = partial(ViewerHandler, viewer=self, directory=str(PROJECT_DIR))
@@ -99,8 +101,22 @@ class FarmViewer:
             self.extra.update(fields)
 
     def state_json(self):
+        # served_at is a heartbeat only this server adds: the page uses it to
+        # tell a live state from an old state.json file read from disk.
         with self.lock:
-            return json.dumps({**self.state, **self.extra})
+            return json.dumps({**self.state, **self.extra, "served_at": time.time()})
+
+    def wait_for_page(self, timeout=20.0):
+        """Wait until the browser page polls us, so no steps are missed at the start.
+
+        Opening the browser and loading Three.js can take several seconds.
+        """
+        print("[viewer] waiting for the page to connect...", flush=True)
+        if self.page_connected.wait(timeout):
+            time.sleep(1.0)  # give the 3D scene a moment to build after the first poll
+            print("[viewer] page connected", flush=True)
+        else:
+            print(f"[viewer] no page after {timeout:.0f}s, starting anyway. Open {self.url}", flush=True)
 
     def keep_open(self):
         """Keep serving the last state until the user presses Ctrl+C."""

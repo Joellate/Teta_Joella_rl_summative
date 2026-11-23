@@ -241,6 +241,11 @@ class FarmEaseEnv(gym.Env):
         if self._viewer is not None:
             self._viewer.set_info(**fields)
 
+    def wait_for_viewer(self):
+        """Block until the 3D page is open (only used with render_mode="human")."""
+        if self._viewer is not None:
+            self._viewer.wait_for_page()
+
     def keep_viewer_open(self):
         """After the last step: keep the 3D page live until Ctrl+C."""
         if self._viewer is not None:

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FarmEase Field View</title>
+<title>FarmEase Field View v5</title>
 <style>
   :root {
     --panel: rgba(18, 28, 22, 0.78);
@@ -79,6 +79,7 @@
 // Polling and the HUD live in this plain script so they keep working even if
 // the 3D part below fails (no WebGL, or the Three.js CDN cannot be reached).
 // The 3D module registers window.farm3d.draw(state) once it has loaded.
+const VIEWER_VERSION = "v5";  // also in the <title>, so you can see which page loaded
 let lastState = null;
 let showTrue = false;  // T key: colour tiles by the true hidden status
 let viewerError = "";  // shown in the status box if the 3D part fails
@@ -130,7 +131,16 @@ function updateHud(state) {
 
 function draw(state) {
   updateHud(state);
-  if (window.farm3d) window.farm3d.draw(state, showTrue);
+  const where = `step ${state.step}: agent (${state.agent.x}, ${state.agent.y})`;
+  if (!window.farm3d) {
+    console.log(`[viewer ${VIEWER_VERSION}] ${where} | 3D not loaded yet`);
+    return;
+  }
+  const farmer = window.farm3d.draw(state, showTrue);
+  console.log(
+    `[viewer ${VIEWER_VERSION}] ${where} -> farmer walking to (${farmer.to.x.toFixed(2)}, ${farmer.to.z.toFixed(2)}),` +
+    ` mesh now at (${farmer.now.x.toFixed(2)}, ${farmer.now.z.toFixed(2)})`
+  );
 }
 
 // Fetch the latest state. On success poll again soon; if the server cannot be
@@ -149,8 +159,14 @@ async function poll() {
   if (ok) {
     try {
       draw(lastState);
-      if (viewerError) setStatus(`Live · step ${lastState.step} · ${viewerError}`, true);
-      else setStatus(`Live · step ${lastState.step} · drag to orbit`);
+      if (!("served_at" in lastState)) {
+        // Only main.py's server adds served_at; without it this is an old file on disk
+        setStatus("Not connected to main.py: this state.json is an old file. Open the link main.py prints.", true);
+      } else if (viewerError) {
+        setStatus(`Live ${VIEWER_VERSION} · step ${lastState.step} · ${viewerError}`, true);
+      } else {
+        setStatus(`Live ${VIEWER_VERSION} · step ${lastState.step} · drag to orbit`);
+      }
     } catch (e) {
       setStatus(`Error drawing step ${lastState.step}: ${e.message}`, true);
     }
@@ -205,9 +221,11 @@ scene.fog = new THREE.Fog(0xcfe6f2, 12, 40);
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
 // Default view: tilted about 45 degrees, whole field in view, Cooperative
 // (bottom-right plot) at the front-right. Drag to orbit, R to auto-rotate.
-camera.position.set(2.4, 7, 6.6);
+// The view is aimed a little left of the field centre, which shifts the field
+// right on screen so the HUD and legend panels on the left do not cover it.
+camera.position.set(1.4, 7, 6.6);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0, 0);
+controls.target.set(-1.0, 0, 0);
 controls.maxPolarAngle = Math.PI * 0.45;
 controls.enableDamping = true;
 controls.autoRotate = false;
@@ -506,6 +524,7 @@ function draw3d(state, showTrue) {
   moveFarmer(state, newEpisode);
   if (state.step !== lastStep && state.step > 0) playEffect(state, worldPos(state.agent.x, state.agent.y));
   lastStep = state.step;
+  return { to: walk.to, now: farmer.position };  // for the console log
 }
 
 window.farm3d = { draw: draw3d };

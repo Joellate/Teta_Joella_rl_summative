@@ -85,7 +85,7 @@ def play_episode(env, net, sample, seed, label, delay, render, wait_for_page=Fal
     env.reset(seed=seed)  # the first reset also starts the viewer and opens the browser
     env.set_viewer_info(episode=label, finished=None)
     if wait_for_page:
-        time.sleep(2.0)  # let the page load before the farmer starts moving
+        env.wait_for_viewer()  # do not start walking before the page can show it
     generator = torch.Generator().manual_seed(seed)  # repeatable sampling
     counts = {name: 0 for name in ACTION_NAMES}
     edge_bumps = 0  # moves into the field edge, which leave him where he is
@@ -172,6 +172,27 @@ def evaluate_model(net, sample, seeds):
         print(f"  infected at sale   {np.mean(infected_at_sale):.1f} plots on average (of 24)")
 
 
+def test_walk(render=True, delay=0.5):
+    """No model: walk a square (east x4, south x4, west x4, north x4) to test the viewer."""
+    square = ["move east"] * 4 + ["move south"] * 4 + ["move west"] * 4 + ["move north"] * 4
+    env = FarmEaseEnv(render_mode="human" if render else None)
+    env.reset(seed=10_000)
+    env.set_viewer_info(episode="Test walk (no model)", finished=None)
+    if render:
+        env.wait_for_viewer()  # do not start walking before the page can show it
+    print(f"start at ({env.agent_x}, {env.agent_y})")
+    for step, action_name in enumerate(square, start=1):
+        before = (env.agent_x, env.agent_y)
+        env.step(ACTION_NAMES.index(action_name))
+        print(f"step {step:2d}  {action_name:<11} ({before[0]}, {before[1]}) -> ({env.agent_x}, {env.agent_y})")
+        if render:
+            time.sleep(delay)
+    env.set_viewer_info(finished="Test walk finished: back at the start")
+    if render:
+        env.keep_viewer_open()
+    env.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--algo", choices=ALGOS, help="use the best run of this algorithm only")
@@ -180,8 +201,13 @@ def main():
     parser.add_argument("--delay", type=float, default=0.4, help="seconds between steps, so the walk is easy to follow")
     parser.add_argument("--no-render", action="store_true", help="skip the 3D viewer")
     parser.add_argument("--eval", action="store_true", help="play 20 unseen seasons without the viewer and print a summary")
+    parser.add_argument("--test-walk", action="store_true", help="no model: walk a square around the field to test the viewer")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # print each step at once, even when piped
+
+    if args.test_walk:
+        test_walk(render=not args.no_render)
+        return
 
     net, info = load_best_model(args.algo)
     ev = info["eval"]

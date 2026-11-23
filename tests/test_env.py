@@ -161,3 +161,14 @@ def test_scout_flags_sick_plots_and_mostly_names_the_disease():
     env.status[here] = HEALTHY
     env._scout(here)
     assert env.get_state_dict()["plots"][here]["known"] == "healthy"
+
+
+def test_move_actions_change_position_and_stop_at_edges():
+    env, _, _ = make_env()
+    env.step(EAST)
+    assert (env.agent_x, env.agent_y) == (1, 0)  # move east: x + 1
+    env.step(SOUTH)
+    assert (env.agent_x, env.agent_y) == (1, 1)  # move south: y + 1
+    for _ in range(10):
+        env.step(EAST)
+    assert env.agent_x == 4  # clipped at the east edge

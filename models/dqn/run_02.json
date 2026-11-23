@@ -1,0 +1,36 @@
+{
+  "algo": "dqn",
+  "name": "run_02",
+  "hidden_sizes": [
+    128,
+    128
+  ],
+  "obs_size": 136,
+  "num_actions": 9,
+  "hyperparameters": {
+    "lr": 0.0003,
+    "gamma": 0.99,
+    "buffer_size": 50000,
+    "batch_size": 64,
+    "eps_start": 1.0,
+    "eps_end": 0.05,
+    "eps_decay": 0.3,
+    "target": "hard",
+    "target_update": 500,
+    "hidden": [
+      128,
+      128
+    ],
+    "note": "lower learning rate"
+  },
+  "frames": 307200,
+  "train_seconds": 1793.9,
+  "eval": {
+    "mode": "greedy",
+    "mean_reward": -99.28614113933118,
+    "std_reward": 51.025589135591765,
+    "success_rate": 0.65,
+    "mean_length": 146.95,
+    "num_episodes": 20
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "algo": "reinforce",
+  "name": "reinforce_run_07",
+  "hidden_sizes": [
+    128,
+    128
+  ],
+  "obs_size": 136,
+  "num_actions": 9,
+  "hyperparameters": {
+    "lr": 0.001,
+    "gamma": 0.99,
+    "entropy_coef": 0.05,
+    "baseline": true,
+    "episodes_per_update": 4,
+    "hidden": [
+      128,
+      128
+    ],
+    "note": "strong entropy bonus"
+  },
+  "frames": 307200,
+  "train_seconds": 1069.4,
+  "eval": {
+    "mode": "sampled",
+    "mean_reward": -75.03531657172832,
+    "std_reward": 31.416950191456706,
+    "success_rate": 0.95,
+    "mean_length": 130.3,
+    "num_episodes": 20,
+    "greedy": {
+      "mode": "greedy",
+      "mean_reward": -170.5499999999997,
+      "std_reward": 48.09259298478287,
+      "success_rate": 0.0,
+      "mean_length": 180.0,
+      "num_episodes": 20
+    }
+  }
+}

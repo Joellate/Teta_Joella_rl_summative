@@ -1,0 +1,43 @@
+{
+  "algo": "ppo",
+  "name": "ppo_run_02",
+  "hidden_sizes": [
+    128,
+    128
+  ],
+  "obs_size": 136,
+  "num_actions": 9,
+  "hyperparameters": {
+    "lr": 0.001,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_epsilon": 0.2,
+    "entropy_coef": 0.01,
+    "frames_per_batch": 2048,
+    "epochs": 4,
+    "minibatch_size": 256,
+    "hidden": [
+      128,
+      128
+    ],
+    "note": "higher learning rate"
+  },
+  "frames": 307200,
+  "train_seconds": 1171.0,
+  "eval": {
+    "mode": "sampled",
+    "mean_reward": -51.0679391815118,
+    "std_reward": 20.15460342418815,
+    "success_rate": 1.0,
+    "mean_length": 121.65,
+    "num_episodes": 20,
+    "greedy": {
+      "mode": "greedy",
+      "mean_reward": -45.33992059180092,
+      "std_reward": 19.292607609188583,
+      "success_rate": 1.0,
+      "mean_length": 121.0,
+      "num_episodes": 20
+    }
+  }
+}

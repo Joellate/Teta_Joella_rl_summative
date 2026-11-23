@@ -1,0 +1,41 @@
+{
+  "algo": "a2c",
+  "name": "a2c_run_04",
+  "hidden_sizes": [
+    128,
+    128
+  ],
+  "obs_size": 136,
+  "num_actions": 9,
+  "hyperparameters": {
+    "lr": 0.0007,
+    "gamma": 0.95,
+    "gae_lambda": 0.95,
+    "entropy_coef": 0.01,
+    "value_coef": 0.5,
+    "frames_per_batch": 32,
+    "hidden": [
+      128,
+      128
+    ],
+    "note": "shorter horizon (gamma 0.95)"
+  },
+  "frames": 307200,
+  "train_seconds": 1255.0,
+  "eval": {
+    "mode": "sampled",
+    "mean_reward": -66.42677374842548,
+    "std_reward": 29.099417567643993,
+    "success_rate": 1.0,
+    "mean_length": 125.65,
+    "num_episodes": 20,
+    "greedy": {
+      "mode": "greedy",
+      "mean_reward": -170.5499999999997,
+      "std_reward": 48.09259298478287,
+      "success_rate": 0.0,
+      "mean_length": 180.0,
+      "num_episodes": 20
+    }
+  }
+}

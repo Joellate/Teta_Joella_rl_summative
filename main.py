@@ -79,8 +79,12 @@ def main():
 
     net, info = load_best_model(args.algo)
     ev = info["eval"]
+    sample = ev["mode"] == "sampled"  # policy-gradient agents sample, DQN is greedy
     print(f"Loaded {info['algo'].upper()} {info['name']} ({info['hyperparameters']['note']})")
-    print(f"  eval on unseen seeds: {ev['mean_reward']:.2f} ± {ev['std_reward']:.2f}, sold in {ev['success_rate']:.0%} of seasons\n")
+    print(
+        f"  eval on unseen seeds ({ev['mode']} actions): {ev['mean_reward']:.2f} ± {ev['std_reward']:.2f}, "
+        f"sold in {ev['success_rate']:.0%} of seasons\n"
+    )
 
     env = FarmEaseEnv(render_mode=None if args.no_render else "human")
     if not args.no_render:
@@ -109,7 +113,10 @@ def main():
         print(f"Total reward: {env.cumulative_reward:.2f}\n")
 
     if not args.no_render:
-        input("Press Enter to close the viewer...")
+        try:
+            input("Press Enter to close the viewer...")
+        except EOFError:  # no keyboard attached (e.g. run from a script)
+            pass
     env.close()
 
 

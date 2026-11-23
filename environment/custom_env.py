@@ -119,9 +119,12 @@ def observation_from_state(state):
 class FarmEaseEnv(gym.Env):
     metadata = {"render_modes": ["human"], "render_fps": 4}
 
-    def __init__(self, render_mode=None):
+    def __init__(self, render_mode=None, shaped_reward=False):
         super().__init__()
         self.render_mode = render_mode
+        # Training-only option, see _shaping_potential(). Evaluation always
+        # uses the plain reward.
+        self.shaped_reward = shaped_reward
         self.action_space = spaces.Discrete(len(ACTION_NAMES))
         self.observation_space = spaces.Box(0.0, 1.0, shape=(OBS_SIZE,), dtype=np.float32)
         self._viewer = None
@@ -165,6 +168,7 @@ class FarmEaseEnv(gym.Env):
 
     def step(self, action):
         action = int(action)
+        potential_before = self._shaping_potential()
         reward = STEP_PENALTY
         terminated = False
         truncated = False
@@ -208,11 +212,17 @@ class FarmEaseEnv(gym.Env):
 
         self.last_action = action
         self.last_reward = float(reward)
-        self.cumulative_reward += float(reward)
+        self.cumulative_reward += float(reward)  # always the plain reward
+        info = self._get_info()
+        info["plain_return"] = np.float32(self.cumulative_reward)  # logged in training when shaping is on
+
+        if self.shaped_reward:
+            potential_after = 0.0 if (terminated or truncated) else self._shaping_potential()
+            reward += potential_after - potential_before
 
         if self.render_mode == "human":
             self.render()
-        return self._get_obs(), float(reward), terminated, truncated, self._get_info()
+        return self._get_obs(), float(reward), terminated, truncated, info
 
     def render(self):
         if self.render_mode != "human":
@@ -322,6 +332,17 @@ class FarmEaseEnv(gym.Env):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _shaping_potential(self):
+        """Yield loss still to come if nothing changes: -0.5 x infected x days left.
+
+        Potential-based shaping (Ng et al., 1999) adds phi(next) - phi(now) to
+        each reward. A treatment then pays off immediately instead of slowly
+        over the rest of the season, and the daily penalty is cancelled. Over a
+        whole episode the extra rewards add up to the constant -phi(start), so
+        the best policy for the plain reward does not change.
+        """
+        return INFECTED_PER_DAY * self.count_infected() * (SEASON_DAYS - self.day)
 
     def count_infected(self):
         return int(np.sum((self.status == FUNGAL) | (self.status == VIRAL)))

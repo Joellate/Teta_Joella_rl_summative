@@ -9,6 +9,7 @@ import numpy as np
 import torch
 from torch import nn
 from torchrl.envs import GymWrapper, RewardSum, StepCounter, TransformedEnv
+from torchrl.envs.libs.gym import default_info_dict_reader
 
 from environment.custom_env import OBS_SIZE, FarmEaseEnv
 
@@ -22,17 +23,20 @@ EVAL_SEEDS = list(range(10_000, 10_020))  # 20 field layouts never used in train
 
 # Same frame budget for every algorithm so the comparison is fair.
 # Chosen after timing one run (see README).
-TOTAL_FRAMES = 150_000
+TOTAL_FRAMES = 307_200  # 300k-ish, and a multiple of every batch size we use
 QUICK_FRAMES = 4_096
+SHAPED_REWARD = True  # train on the shaped reward (see FarmEaseEnv._shaping_potential)
 
 
 def make_env(seed=TRAIN_SEED):
     """FarmEaseEnv wrapped for TorchRL.
 
-    StepCounter adds the episode length and RewardSum the episode return,
-    which we read back for logging.
+    StepCounter adds the episode length and RewardSum the (shaped) training
+    return. We also copy the env's plain return out of `info`, so the logs
+    show the real FarmEase reward even though training uses the shaped one.
     """
-    env = GymWrapper(FarmEaseEnv(), categorical_action_encoding=True)
+    env = GymWrapper(FarmEaseEnv(shaped_reward=SHAPED_REWARD), categorical_action_encoding=True)
+    env.set_info_dict_reader(default_info_dict_reader(["plain_return"]))
     env = TransformedEnv(env)
     env.append_transform(StepCounter())
     env.append_transform(RewardSum())
@@ -59,9 +63,9 @@ def seed_everything(seed=TRAIN_SEED):
 
 
 def finished_episodes(data):
-    """Pull (episode reward, episode length) for every episode that ended in this batch."""
+    """Pull (plain episode reward, episode length) for every episode that ended in this batch."""
     done = data["next", "done"].reshape(-1)
-    rewards = data["next", "episode_reward"].reshape(-1)[done]
+    rewards = data["next", "plain_return"].reshape(-1)[done]
     lengths = data["next", "step_count"].reshape(-1)[done]
     return list(zip(rewards.tolist(), lengths.tolist()))
 
@@ -103,30 +107,36 @@ class CsvLogger:
         self.file.close()
 
 
-def evaluate(net, seeds=EVAL_SEEDS):
-    """Greedy evaluation on unseen seeds.
+def evaluate(net, sample=False, seeds=EVAL_SEEDS):
+    """Run the trained network on unseen seeds with the plain (unshaped) reward.
 
-    `net` maps an observation to 9 scores (Q-values or policy logits); we always
-    take the highest one, so evaluation is deterministic for every algorithm.
+    `net` maps an observation to 9 scores (Q-values or policy logits).
+    sample=False: always take the highest score (how DQN acts).
+    sample=True: sample from softmax(scores) (how a policy-gradient agent acts).
+    The sampling uses a generator seeded per episode, so results repeat exactly.
     """
     rewards, successes, lengths = [], [], []
     net.eval()
     for seed in seeds:
         env = FarmEaseEnv()
         obs, info = env.reset(seed=seed)
+        generator = torch.Generator().manual_seed(seed)
         done = False
-        total = 0.0
         while not done:
             with torch.no_grad():
-                action = int(net(torch.as_tensor(obs)).argmax())
+                scores = net(torch.as_tensor(obs))
+            if sample:
+                action = int(torch.multinomial(torch.softmax(scores, -1), 1, generator=generator))
+            else:
+                action = int(scores.argmax())
             obs, reward, terminated, truncated, info = env.step(action)
-            total += reward
             done = terminated or truncated
-        rewards.append(total)
+        rewards.append(env.cumulative_reward)
         successes.append(info["success"])
         lengths.append(env.step_count)
     net.train()
     return {
+        "mode": "sampled" if sample else "greedy",
         "mean_reward": float(np.mean(rewards)),
         "std_reward": float(np.std(rewards)),
         "success_rate": float(np.mean(successes)),

@@ -16,3 +16,6 @@ assets/state.json
 logs/quick/
 models/quick/
 assets/state.tmp
+
+# notes and docs stay local
+*.md

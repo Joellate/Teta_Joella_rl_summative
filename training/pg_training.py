@@ -133,6 +133,19 @@ def gradient_step(loss, loss_module, optimizer):
     optimizer.step()
 
 
+def total_loss(losses):
+    """Add up every loss term. With entropy_coef = 0 TorchRL leaves out loss_entropy."""
+    return sum(value for key, value in losses.items() if key.startswith("loss_"))
+
+
+def policy_entropy(losses, actor, data):
+    """Entropy for the logs (the loss only reports it when the bonus is on)."""
+    if "entropy" in losses.keys():
+        return losses["entropy"].item()
+    with torch.no_grad():
+        return actor.get_dist(data).entropy().mean().item()
+
+
 def discounted_returns(rewards, dones, gamma):
     """G_t = r_t + gamma * G_{t+1}, restarting at the end of every episode."""
     returns = torch.zeros_like(rewards)
@@ -249,13 +262,12 @@ def train_ppo(config, logger, total_frames):
             for start in range(0, flat.numel(), config["minibatch_size"]):
                 batch = flat[order[start : start + config["minibatch_size"]]]
                 losses = loss_module(batch)
-                loss = losses["loss_objective"] + losses["loss_critic"] + losses["loss_entropy"]
-                gradient_step(loss, loss_module, optimizer)
+                gradient_step(total_loss(losses), loss_module, optimizer)
 
         logger.log(
             frames,
             finished_episodes(data),
-            entropy=losses["entropy"].item(),
+            entropy=policy_entropy(losses, actor, batch),
             value_loss=losses["loss_critic"].item(),
         )
         print_progress("ppo", logger, frames, data.numel())
@@ -292,13 +304,12 @@ def train_a2c(config, logger, total_frames):
             advantage_module(data)
         # A2C: a single gradient step on each fresh short rollout
         losses = loss_module(data)
-        loss = losses["loss_objective"] + losses["loss_critic"] + losses["loss_entropy"]
-        gradient_step(loss, loss_module, optimizer)
+        gradient_step(total_loss(losses), loss_module, optimizer)
 
         logger.log(
             frames,
             finished_episodes(data),
-            entropy=losses["entropy"].item(),
+            entropy=policy_entropy(losses, actor, data),
             value_loss=losses["loss_critic"].item(),
         )
         print_progress("a2c", logger, frames, data.numel())

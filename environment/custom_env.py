@@ -236,6 +236,11 @@ class FarmEaseEnv(gym.Env):
         else:
             self._viewer.update(self.get_state_dict())
 
+    def set_viewer_info(self, **fields):
+        """Extra HUD fields for the 3D viewer, e.g. episode="Episode 2/3"."""
+        if self._viewer is not None:
+            self._viewer.set_info(**fields)
+
     def keep_viewer_open(self):
         """After the last step: keep the 3D page live until Ctrl+C."""
         if self._viewer is not None:
@@ -397,6 +402,7 @@ class FarmEaseEnv(gym.Env):
             "last_reward": float(self.last_reward),
             "cumulative_reward": float(self.cumulative_reward),
             "end_reason": self.end_reason,
+            "done": self.end_reason is not None,
         }
 
     def _get_obs(self):

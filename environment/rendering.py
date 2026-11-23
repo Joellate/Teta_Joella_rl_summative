@@ -1,15 +1,19 @@
 """Live 3D viewer for FarmEaseEnv.
 
-The Three.js page (assets/viewer.html) cannot talk to Python directly, so we keep
-it simple: Python writes the current state to assets/state.json every step, a tiny
-local web server serves the project folder, and the page polls the JSON a few
-times per second. The page must be opened through the server
-(http://127.0.0.1:<port>/assets/viewer.html); a file:// page is not allowed to
-fetch state.json.
+The Three.js page (assets/viewer.html) cannot talk to Python directly, so a tiny
+local web server sits in between: it serves the project folder, and answers
+/assets/state.json with the latest state that Python handed to update(). The
+page polls that URL a few times per second.
+
+The state is kept in memory rather than written to a file: on Windows a file
+that the server is reading cannot be replaced, which made updates fail and
+requests break mid-way.
+
+Open the page through the server (http://127.0.0.1:<port>/assets/viewer.html);
+a file:// page is not allowed to fetch state.json.
 """
 
 import json
-import os
 import threading
 import time
 import webbrowser
@@ -18,19 +22,34 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
-STATE_FILE = PROJECT_DIR / "assets" / "state.json"  # viewer.html fetches "state.json" next to itself
+STATE_URL = "/assets/state.json"  # viewer.html fetches "state.json" next to itself
 
 
-class QuietHandler(SimpleHTTPRequestHandler):
-    """Serves files without printing a log line for every poll."""
+class ViewerHandler(SimpleHTTPRequestHandler):
+    """Serves the project files, plus the live state from memory."""
 
-    def log_message(self, format, *args):
-        pass
+    def __init__(self, *args, viewer, **kwargs):
+        self.viewer = viewer
+        super().__init__(*args, **kwargs)
+
+    def do_GET(self):
+        if self.path.split("?")[0] == STATE_URL:
+            body = self.viewer.state_json().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            super().do_GET()
 
     def end_headers(self):
-        # Make sure the browser always fetches the newest state.json
+        # Make sure the browser always fetches the newest state
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
+
+    def log_message(self, format, *args):
+        pass  # no log line for every poll
 
 
 class ViewerServer(ThreadingHTTPServer):
@@ -42,17 +61,20 @@ class ViewerServer(ThreadingHTTPServer):
 
 class FarmViewer:
     def __init__(self, first_state, port=8765, open_browser=True):
-        # 1. Write the start state, so the page has something to show at once
-        self.update(first_state)
+        # Extra fields for the HUD that are not part of the env state,
+        # e.g. {"episode": "Episode 2/3"} or {"error": "..."}
+        self.extra = {}
+        self.lock = threading.Lock()
+        self.update(first_state)  # the page has something to show straight away
 
-        # 2. Start the server in a background thread
-        handler = partial(QuietHandler, directory=str(PROJECT_DIR))
+        handler = partial(ViewerHandler, viewer=self, directory=str(PROJECT_DIR))
         self.server = self._start_server(handler, port)
         self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        # Not a daemon thread: the server keeps running even if the main
+        # program crashes, so the page can still show the last state and error.
+        self.thread = threading.Thread(target=self.server.serve_forever)
         self.thread.start()
 
-        # 3. Only now open the browser
         self.url = f"http://127.0.0.1:{self.port}/assets/viewer.html"
         print(f"[viewer] 3D field view at {self.url}", flush=True)
         if open_browser:
@@ -68,20 +90,21 @@ class FarmViewer:
             return ViewerServer(("127.0.0.1", 0), handler)  # 0 = let the OS pick
 
     def update(self, state):
-        """Write the state atomically so the page never reads half a file."""
-        tmp = STATE_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state))
-        # On Windows the replace can fail while the server is reading the file
-        for _ in range(10):
-            try:
-                os.replace(tmp, STATE_FILE)
-                return
-            except PermissionError:
-                time.sleep(0.01)
+        with self.lock:
+            self.state = state
+
+    def set_info(self, **fields):
+        """Add HUD fields such as episode="Episode 2/3" or error="..."."""
+        with self.lock:
+            self.extra.update(fields)
+
+    def state_json(self):
+        with self.lock:
+            return json.dumps({**self.state, **self.extra})
 
     def keep_open(self):
         """Keep serving the last state until the user presses Ctrl+C."""
-        print("[viewer] Finished. The viewer stays open; press Ctrl+C to quit.", flush=True)
+        print("[viewer] The viewer stays open; press Ctrl+C to quit.", flush=True)
         try:
             while True:
                 time.sleep(1)

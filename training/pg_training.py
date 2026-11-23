@@ -321,7 +321,10 @@ def run_one(algo, run_id, config, total_frames, logs_dir, models_dir):
     logger.close()
 
     seconds = timer.seconds()
-    results = evaluate(actor_net)  # greedy: most likely action
+    # A policy-gradient agent acts by sampling from its policy, so that is the
+    # main score. The greedy (most likely action) score is kept for comparison.
+    results = evaluate(actor_net, sample=True)
+    results["greedy"] = evaluate(actor_net, sample=False)
     save_model(actor_net, models_dir, f"{algo}_{run_name}", algo, config, results, seconds, total_frames)
     print(
         f"{algo.upper()} {run_name} done in {seconds:.0f}s | eval reward {results['mean_reward']:.2f}"

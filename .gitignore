@@ -11,3 +11,7 @@ dist/
 
 # written live by the viewer, not part of the repo
 assets/state.json
+
+# output of --quick test runs
+logs/quick/
+models/quick/

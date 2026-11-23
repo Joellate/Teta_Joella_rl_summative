@@ -97,7 +97,7 @@ def test_sell_only_on_buyer_after_day_20():
 def test_bankrupt_terminates():
     env, _, _ = make_env()
     terminated = False
-    for _ in range(30):
+    for _ in range(80):  # 50,000 RWF / 1,000 per spray
         _, reward, terminated, _, info = env.step(SPRAY)
         if terminated:
             break

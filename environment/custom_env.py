@@ -26,8 +26,8 @@ KNOWLEDGE_EXPIRY_DAYS = 3  # a photo diagnosis is trusted for 3 days
 SCOUT_ACCURACY = 0.8  # target accuracy of the FarmEase image model
 
 START_BUDGET = 50_000  # RWF
-SPRAY_COST = 3_000  # RWF per plot
-REPLANT_COST = 5_000  # RWF per plot (seedlings + labour)
+SPRAY_COST = 1_000  # RWF per plot (pesticide for one small plot)
+REPLANT_COST = 2_000  # RWF per plot (seedlings + labour)
 
 # Temperature in degrees C and buyer price in RWF/kg, both drift daily.
 TEMP_MIN, TEMP_MAX = 15.0, 35.0

@@ -7,6 +7,7 @@
 
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -73,9 +74,10 @@ def main():
     parser.add_argument("--algo", choices=ALGOS, help="use the best run of this algorithm only")
     parser.add_argument("--seed", type=int, default=10_000, help="field layout (10000+ were never seen in training)")
     parser.add_argument("--episodes", type=int, default=1)
-    parser.add_argument("--delay", type=float, default=0.35, help="seconds between steps in the viewer")
+    parser.add_argument("--delay", type=float, default=0.3, help="seconds between steps, so the page (polling 4x a second) sees each one")
     parser.add_argument("--no-render", action="store_true", help="skip the 3D viewer")
     args = parser.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)  # print each step at once, even when piped
 
     net, info = load_best_model(args.algo)
     ev = info["eval"]
@@ -88,7 +90,8 @@ def main():
 
     env = FarmEaseEnv(render_mode=None if args.no_render else "human")
     if not args.no_render:
-        time.sleep(2.0)  # let the browser open before the farmer starts moving
+        env.reset(seed=args.seed)  # starts the viewer server and opens the browser
+        time.sleep(2.0)  # let the page load before the farmer starts moving
 
     for episode in range(args.episodes):
         env.reset(seed=args.seed + episode)
@@ -113,10 +116,7 @@ def main():
         print(f"Total reward: {env.cumulative_reward:.2f}\n")
 
     if not args.no_render:
-        try:
-            input("Press Enter to close the viewer...")
-        except EOFError:  # no keyboard attached (e.g. run from a script)
-            pass
+        env.keep_viewer_open()  # the server must outlive the episode, or the page freezes
     env.close()
 
 

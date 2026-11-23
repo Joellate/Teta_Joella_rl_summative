@@ -20,7 +20,8 @@ def main():
     env = FarmEaseEnv(render_mode=None if args.no_render else "human")
     actions = env.action_meanings()
     if not args.no_render:
-        time.sleep(2.0)  # give the browser a moment to open
+        env.reset(seed=args.seed)  # starts the viewer server and opens the browser
+        time.sleep(2.0)  # give the page a moment to load
 
     for episode in range(args.episodes):
         obs, info = env.reset(seed=args.seed + episode)
@@ -35,7 +36,7 @@ def main():
         print(f"episode {episode}: total {env.cumulative_reward:.2f}, ended because: {info['end_reason']}")
 
     if not args.no_render:
-        input("Done. Press Enter to close the viewer...")
+        env.keep_viewer_open()
     env.close()
 
 

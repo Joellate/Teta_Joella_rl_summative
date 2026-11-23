@@ -49,6 +49,7 @@
 <div id="hud" class="panel">
   <h1>FarmEase · Season advisor</h1>
   <div class="row"><span>Episode</span><span id="episode">–</span></div>
+  <div class="row"><span>Farmer at (x, y)</span><span id="position">–</span></div>
   <div class="row"><span>Day</span><span id="day">–</span></div>
   <div id="daybar"><div id="dayfill"></div><div id="sellmark" title="Market opens (day 20)"></div></div>
   <div class="row"><span>Budget</span><span id="budget">–</span></div>
@@ -70,7 +71,7 @@
   <div class="key"><div class="swatch" style="background:#f08c2e"></div>Fungal / pest</div>
   <div class="key"><div class="swatch" style="background:#8e5cc7"></div>Viral</div>
   <div class="key"><div class="swatch" style="background:#2bb3a6"></div>Treated</div>
-  <div class="hint">Leaf colour shows the true (hidden) status.<br>Press <b>T</b> to colour tiles by true status.</div>
+  <div class="hint">Leaf colour shows the true (hidden) status.<br>Press <b>T</b> to colour tiles by true status, <b>R</b> to auto-rotate.</div>
 </div>
 <div id="status" class="panel">Starting viewer…</div>
 
@@ -108,6 +109,7 @@ function updateHud(state) {
   signed(document.getElementById("cum"), state.cumulative_reward);
 
   document.getElementById("episode").textContent = state.episode ?? "–";
+  document.getElementById("position").textContent = `(${state.agent.x}, ${state.agent.y})`;
 
   // Banner: an error from main.py first, otherwise how the episode ended
   const banner = document.getElementById("banner");
@@ -201,11 +203,18 @@ scene.background = new THREE.Color(0xcfe6f2);
 scene.fog = new THREE.Fog(0xcfe6f2, 12, 40);
 
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
-camera.position.set(4.5, 7.5, 8.5);
+// Default view: tilted about 45 degrees, whole field in view, Cooperative
+// (bottom-right plot) at the front-right. Drag to orbit, R to auto-rotate.
+camera.position.set(2.4, 7, 6.6);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0, 0.3);
+controls.target.set(0, 0, 0);
 controls.maxPolarAngle = Math.PI * 0.45;
 controls.enableDamping = true;
+controls.autoRotate = false;
+controls.autoRotateSpeed = 1.0;
+window.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() === "r") controls.autoRotate = !controls.autoRotate;
+});
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x6b5a3a, 0.9));
 const sun = new THREE.DirectionalLight(0xfff1d6, 1.6);
@@ -309,12 +318,24 @@ function makeStall() {
 // ---------- farmer ----------
 function makeFarmer() {
   const g = new THREE.Group();
-  g.add(mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.38, 10), std(0x2f6fb3), 0, 0.3, 0));
-  g.add(mesh(new THREE.SphereGeometry(0.09, 12, 10), std(0x6b4423), 0, 0.57, 0));
-  g.add(mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 16), std(0xd8b76a), 0, 0.64, 0));
-  g.add(mesh(new THREE.ConeGeometry(0.1, 0.1, 12), std(0xd8b76a), 0, 0.69, 0));
-  // phone in hand (the FarmEase app!)
-  g.add(mesh(new THREE.BoxGeometry(0.05, 0.08, 0.01), std(0x222222), 0.13, 0.33, 0.06));
+  // [geometry, colour, x, y, z]; his front is +z (phone), the sprayer tank is on his back
+  const parts = [
+    [new THREE.BoxGeometry(0.14, 0.2, 0.08), 0xe2e8ec, 0, 0.34, -0.15],   // sprayer tank
+    [new THREE.CylinderGeometry(0.1, 0.13, 0.38, 10), 0x2f6fb3, 0, 0.3, 0], // body
+    [new THREE.SphereGeometry(0.09, 12, 10), 0x6b4423, 0, 0.57, 0],         // head
+    [new THREE.CylinderGeometry(0.2, 0.2, 0.02, 16), 0xd8b76a, 0, 0.64, 0], // hat brim
+    [new THREE.ConeGeometry(0.1, 0.1, 12), 0xd8b76a, 0, 0.69, 0],           // hat top
+    [new THREE.BoxGeometry(0.05, 0.08, 0.02), 0x222222, 0, 0.36, 0.14],     // phone (FarmEase app)
+  ];
+  parts.forEach(([geometry, color, x, y, z], i) => {
+    // No depth test and drawn last, so plants and the stall roof never hide him
+    const material = new THREE.MeshStandardMaterial({ color, roughness: 0.7, depthTest: false });
+    const part = new THREE.Mesh(geometry, material);
+    part.position.set(x, y, z);
+    part.renderOrder = 10 + i;
+    g.add(part);
+  });
+  g.scale.setScalar(1.4);  // a bit taller than the maize so he stands out
   return g;
 }
 
@@ -353,29 +374,122 @@ function buildField(state) {
   });
 }
 
-// ---------- action effect: an expanding ring ----------
-const EFFECT_COLORS = { scout: 0xffffff, spray: 0x7fd4ff, uproot: 0xc08a4a, harvest: 0xffd166 };
+// ---------- action effects: a ring on the ground and a rising label ----------
+const clock = new THREE.Clock();
+const EFFECTS = {
+  scout: [0xffffff, "scout"],
+  spray: [0x5ec8ff, "spray"],
+  uproot: [0xc08a4a, "replant"],
+  harvest: [0xffd166, "sold!"],
+};
 const effects = [];
-function playEffect(actionName, at) {
-  const key = Object.keys(EFFECT_COLORS).find((k) => actionName && actionName.startsWith(k));
+
+function makeLabel(text, color) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256; canvas.height = 80;
+  const ctx = canvas.getContext("2d");
+  ctx.font = "bold 44px system-ui";
+  ctx.textAlign = "center";
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = "rgba(18,28,22,.9)";
+  ctx.strokeText(text, 128, 56);
+  ctx.fillStyle = "#" + color.toString(16).padStart(6, "0");
+  ctx.fillText(text, 128, 56);
+  const material = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false, transparent: true });
+  const label = new THREE.Sprite(material);
+  label.scale.set(0.8, 0.25, 1);
+  label.renderOrder = 20;
+  return label;
+}
+
+function playEffect(state, at) {
+  const action = state.last_action || "";
+  const key = Object.keys(EFFECTS).find((k) => action.startsWith(k));
   if (!key) return;
+  // "harvest and sell" only does something on the last step, when the sale succeeds
+  if (key === "harvest" && !(state.done && state.end_reason === "sold")) return;
+  const [color, text] = EFFECTS[key];
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.2, 0.28, 32),
-    new THREE.MeshBasicMaterial({ color: EFFECT_COLORS[key], transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(at.x, 0.05, at.z);
-  scene.add(ring);
-  effects.push({ ring, age: 0 });
+  const label = makeLabel(text, color);
+  label.position.set(at.x, 1.2, at.z);
+  scene.add(ring, label);
+  effects.push({ ring, label, age: 0 });
 }
 
-// ---------- apply state (called by the plain script above) ----------
+// ---------- trail: the last 5 tiles he walked through ----------
+const TRAIL_LENGTH = 5;
+const trail = [];  // newest first
+const trailDots = [];
+for (let i = 0; i < TRAIL_LENGTH; i++) {
+  const dot = new THREE.Mesh(
+    new THREE.CircleGeometry(0.13, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true })
+  );
+  dot.rotation.x = -Math.PI / 2;
+  dot.visible = false;
+  scene.add(dot);
+  trailDots.push(dot);
+}
+
+function updateTrail() {
+  trailDots.forEach((dot, i) => {
+    dot.visible = i < trail.length;
+    if (!dot.visible) return;
+    dot.position.set(trail[i].x, 0.02, trail[i].z);
+    dot.material.opacity = 0.75 * (1 - i / TRAIL_LENGTH);  // older = fainter
+  });
+}
+
+// ---------- farmer movement ----------
+function farmerSpot(state) {
+  // Same mapping as the field tiles: x goes east, y goes south
+  const spot = worldPos(state.agent.x, state.agent.y);
+  if (state.agent.x === state.buyer.x && state.agent.y === state.buyer.y) {
+    // Stand in front of the stall, not under its roof
+    spot.x -= 0.3;
+    spot.z += 0.45;
+  }
+  return spot;
+}
+
+const walk = { from: new THREE.Vector3(), to: new THREE.Vector3(), start: -1, duration: 0.25 };
+let farmerTile = null;  // "x,y" of the tile he is on, or null before the first frame
+
+function moveFarmer(state, newEpisode) {
+  const tile = `${state.agent.x},${state.agent.y}`;
+  const spot = farmerSpot(state);
+  if (farmerTile === null || newEpisode) {
+    // First frame or a new season: place him directly, clear the trail
+    farmer.position.copy(spot);
+    walk.from.copy(spot);
+    walk.to.copy(spot);
+    trail.length = 0;
+  } else if (tile !== farmerTile) {
+    // Walk from where he is now to the new tile, facing the way he goes
+    const [oldX, oldY] = farmerTile.split(",").map(Number);
+    trail.unshift(worldPos(oldX, oldY));
+    trail.length = Math.min(trail.length, TRAIL_LENGTH);
+    walk.from.copy(farmer.position);
+    walk.to.copy(spot);
+    walk.start = clock.elapsedTime;
+    farmer.rotation.y = Math.atan2(spot.x - farmer.position.x, spot.z - farmer.position.z);
+  }
+  farmerTile = tile;
+  updateTrail();
+}
+
+// ---------- apply state (called by the plain script above on every poll) ----------
 let lastStep = -1;
-const farmerTarget = new THREE.Vector3();
 
 function draw3d(state, showTrue) {
   const cropKey = state.plots.map((p) => p.crop).join(",");
-  if (cropKey !== lastCrops) { buildField(state); lastCrops = cropKey; lastStep = -1; }
+  const newField = cropKey !== lastCrops;
+  if (newField) { buildField(state); lastCrops = cropKey; }
 
   state.plots.forEach((plot, i) => {
     const key = showTrue ? plot.status : plot.known;
@@ -388,9 +502,9 @@ function draw3d(state, showTrue) {
     }
   });
 
-  farmerTarget.copy(worldPos(state.agent.x, state.agent.y));
-  if (state.step < lastStep || lastStep < 0) farmer.position.copy(farmerTarget); // new episode: jump
-  if (state.step !== lastStep && state.step > 0) playEffect(state.last_action, farmerTarget);
+  const newEpisode = newField || state.step < lastStep;
+  moveFarmer(state, newEpisode);
+  if (state.step !== lastStep && state.step > 0) playEffect(state, worldPos(state.agent.x, state.agent.y));
   lastStep = state.step;
 }
 
@@ -404,21 +518,23 @@ window.addEventListener("resize", () => {
 });
 
 // ---------- animation loop ----------
-const clock = new THREE.Clock();
 function animate() {
   requestAnimationFrame(animate);
   const dt = clock.getDelta();
-  const t = clock.elapsedTime;
-  farmer.position.lerp(farmerTarget, Math.min(1, dt * 8));
-  // small hop while walking
-  const moving = Math.hypot(farmer.position.x - farmerTarget.x, farmer.position.z - farmerTarget.z) > 0.02;
-  farmer.position.y = moving ? Math.abs(Math.sin(t * 12)) * 0.05 : 0;
+
+  // Walk tween: k goes 0 -> 1 over walk.duration seconds, with a small hop
+  const k = walk.start < 0 ? 1 : Math.min(1, (clock.elapsedTime - walk.start) / walk.duration);
+  farmer.position.lerpVectors(walk.from, walk.to, k);
+  farmer.position.y = Math.sin(k * Math.PI) * 0.12;
+
   for (let i = effects.length - 1; i >= 0; i--) {
     const fx = effects[i];
     fx.age += dt;
     fx.ring.scale.setScalar(1 + fx.age * 3);
     fx.ring.material.opacity = Math.max(0, 0.9 - fx.age * 1.5);
-    if (fx.age > 0.6) { scene.remove(fx.ring); effects.splice(i, 1); }
+    fx.label.position.y += dt * 0.5;
+    fx.label.material.opacity = Math.max(0, 1 - fx.age / 0.9);
+    if (fx.age > 0.9) { scene.remove(fx.ring, fx.label); effects.splice(i, 1); }
   }
   controls.update();
   renderer.render(scene, camera);

@@ -48,6 +48,7 @@
 <body>
 <div id="hud" class="panel">
   <h1>FarmEase · Season advisor</h1>
+  <div class="row"><span>Episode</span><span id="episode">–</span></div>
   <div class="row"><span>Day</span><span id="day">–</span></div>
   <div id="daybar"><div id="dayfill"></div><div id="sellmark" title="Market opens (day 20)"></div></div>
   <div class="row"><span>Budget</span><span id="budget">–</span></div>
@@ -106,14 +107,20 @@ function updateHud(state) {
   signed(document.getElementById("reward"), state.last_reward);
   signed(document.getElementById("cum"), state.cumulative_reward);
 
+  document.getElementById("episode").textContent = state.episode ?? "–";
+
+  // Banner: an error from main.py first, otherwise how the episode ended
   const banner = document.getElementById("banner");
-  if (state.end_reason) {
+  if (state.error) {
+    banner.style.display = "block";
+    banner.style.color = "var(--bad)";
+    banner.textContent = `main.py stopped: ${state.error}`;
+  } else if (state.done) {
     const ok = state.end_reason === "sold";
     banner.style.display = "block";
     banner.style.color = ok ? "var(--good)" : "var(--bad)";
-    banner.textContent = ok
-      ? `Harvest sold · ${state.healthy} healthy plots · total reward ${fmt(state.cumulative_reward, 1)}`
-      : `Episode over: ${state.end_reason}`;
+    banner.textContent = (state.finished ?? `Episode finished: ${state.end_reason}`) +
+      ` · total reward ${fmt(state.cumulative_reward, 1)}`;
   } else {
     banner.style.display = "none";
   }
@@ -124,32 +131,29 @@ function draw(state) {
   if (window.farm3d) window.farm3d.draw(state, showTrue);
 }
 
+// Fetch the latest state. On success poll again soon; if the server cannot be
+// reached, keep the last frame on screen and retry every second.
 async function poll() {
-  let res;
+  let ok = false;
   try {
-    res = await fetch(`state.json?t=${Date.now()}`, { cache: "no-store" });
-  } catch (e) {
-    setStatus(`Cannot reach the simulation server (${e.message}). Is main.py still running?`, true);
-    return;
-  }
-  if (!res.ok) {
-    setStatus(`state.json not found (HTTP ${res.status}). Waiting for main.py to write it…`, true);
-    return;
-  }
-  try {
+    const res = await fetch(`state.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     lastState = await res.json();
+    ok = true;
   } catch (e) {
-    setStatus(`state.json is not valid JSON: ${e.message}`, true);
-    return;
+    const shown = lastState ? ` Showing step ${lastState.step}.` : "";
+    setStatus(`Connection lost (${e.message}), retrying every second.${shown}`, true);
   }
-  try {
-    draw(lastState);
-  } catch (e) {
-    setStatus(`Error drawing step ${lastState.step}: ${e.message}`, true);
-    return;
+  if (ok) {
+    try {
+      draw(lastState);
+      if (viewerError) setStatus(`Live · step ${lastState.step} · ${viewerError}`, true);
+      else setStatus(`Live · step ${lastState.step} · drag to orbit`);
+    } catch (e) {
+      setStatus(`Error drawing step ${lastState.step}: ${e.message}`, true);
+    }
   }
-  if (viewerError) setStatus(`Live · step ${lastState.step} · ${viewerError}`, true);
-  else setStatus(`Live · step ${lastState.step} · drag to orbit`);
+  setTimeout(poll, ok ? 250 : 1000);
 }
 
 // Errors anywhere on the page (e.g. Three.js failing to load) go to the status box
@@ -167,8 +171,7 @@ if (location.protocol === "file:") {
   // Browsers block fetch() from file:// pages, so the page must come from the server
   setStatus("Opened as a file, so state.json cannot be read. Run `uv run main.py` and use the http://127.0.0.1:… link it prints.", true);
 } else {
-  setInterval(poll, 250);
-  poll();
+  poll();  // keeps rescheduling itself
 }
 </script>
 

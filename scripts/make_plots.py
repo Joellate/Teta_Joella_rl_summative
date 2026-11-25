@@ -310,6 +310,100 @@ def write_tables(all_runs, best):
     print(f"saved {TABLES.relative_to(ROOT)}")
 
 
+# ---------------------------------------------------------------------------
+# Subplot figures (one panel per method, as the report template asks)
+# ---------------------------------------------------------------------------
+
+
+def style_panel(ax, title, xlabel, ylabel):
+    ax.set_facecolor(SURFACE)
+    ax.set_title(title, loc="left", fontsize=11, color=TEXT, fontweight="bold")
+    ax.set_xlabel(xlabel, color=MUTED, fontsize=9)
+    ax.set_ylabel(ylabel, color=MUTED, fontsize=9)
+    ax.grid(True, axis="y", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(GRID)
+    ax.tick_params(colors=MUTED, labelsize=8)
+
+
+def subplot_figure(title, rows, cols, size, sharey=False):
+    fig, axes = plt.subplots(rows, cols, figsize=size, dpi=150, sharey=sharey)
+    fig.patch.set_facecolor(SURFACE)
+    fig.suptitle(title, x=0.01, ha="left", fontsize=13, color=TEXT, fontweight="bold")
+    return fig, np.atleast_1d(axes).ravel()
+
+
+def plot_reward_subplots(best):
+    """Episode reward over training episodes, one panel per algorithm's best run."""
+    fig, axes = subplot_figure("Episode reward over training episodes (best run per algorithm)", 2, 2, (10, 6.5), sharey=True)
+    for ax, algo in zip(axes, ALGOS):
+        run = best[algo]
+        rewards = run["log"]["episode_reward"]
+        episodes = np.arange(1, len(rewards) + 1)
+        ax.plot(episodes, rewards, color=GRID, linewidth=0.6, label="single episode")
+        ax.plot(episodes, rolling_mean(rewards), color=COLORS[algo], linewidth=2, label=f"{SMOOTH}-episode mean")
+        ax.axhline(WAIT_AND_SELL, color=MUTED, linestyle="--", linewidth=1, label="wait-and-sell reference")
+        converged = episodes_to_converge(rewards)
+        ax.axvline(converged, color=TEXT, linestyle=":", linewidth=1.2, label="converged (90% of improvement)")
+        ax.annotate(f"ep. {converged:,}", (converged, ax.get_ylim()[1]), xytext=(4, -12), textcoords="offset points", fontsize=8, color=TEXT)
+        style_panel(ax, f"{LABELS[algo]} ({run['run']})", "training episode", "episode reward")
+    axes[0].legend(frameon=False, loc="lower right", fontsize=8, labelcolor=TEXT)
+    fig.tight_layout()
+    PLOTS.mkdir(parents=True, exist_ok=True)
+    fig.savefig(PLOTS / "reward_subplots.png", facecolor=SURFACE)
+    plt.close(fig)
+    print("saved assets/plots/reward_subplots.png")
+
+
+def plot_training_stability(dqn_runs, best):
+    """DQN objective (loss) and policy entropy of the three policy-gradient methods."""
+    fig, axes = subplot_figure("Training stability: DQN loss and policy entropy", 2, 2, (10, 6.5))
+    ax = axes[0]
+    for run in dqn_runs:
+        if run is not best["dqn"]:
+            ax.plot(run["log"]["frames"], rolling_mean(run["log"]["loss"]), color=GRID, linewidth=0.8)
+    log = best["dqn"]["log"]
+    ax.plot(log["frames"], rolling_mean(log["loss"]), color=COLORS["dqn"], linewidth=2)
+    ax.text(0.99, 0.97, f"colour: best ({best['dqn']['run']}), grey: other 9 runs", transform=ax.transAxes,
+            ha="right", va="top", color=MUTED, fontsize=8)
+    style_panel(ax, "DQN loss (Huber TD error)", "environment frames", "loss (rolling mean)")
+    for ax, algo in zip(axes[1:], ["reinforce", "ppo", "a2c"]):
+        log = best[algo]["log"]
+        ax.axhline(np.log(9), color=MUTED, linestyle="--", linewidth=1)
+        ax.text(0, np.log(9), " uniform (2.20)", va="bottom", color=MUTED, fontsize=8)
+        ax.plot(log["frames"], rolling_mean(log["entropy"]), color=COLORS[algo], linewidth=2)
+        ax.set_ylim(0.8, 2.35)
+        style_panel(ax, f"{LABELS[algo]} entropy ({best[algo]['run']})", "environment frames", "entropy (nats)")
+    fig.tight_layout()
+    fig.savefig(PLOTS / "training_stability.png", facecolor=SURFACE)
+    plt.close(fig)
+    print("saved assets/plots/training_stability.png")
+
+
+def plot_convergence_subplots(best):
+    """Episodes and frames until each best run converged, side by side."""
+    fig, axes = subplot_figure("Episodes and frames to converge (best run per algorithm)", 1, 2, (10, 4))
+    episodes = [episodes_to_converge(best[a]["log"]["episode_reward"]) for a in ALGOS]
+    frames = [int(best[a]["log"]["frames"][e - 1]) for a, e in zip(ALGOS, episodes)]
+    x = np.arange(len(ALGOS))
+    for ax, values, ylabel, fmt in ((axes[0], episodes, "training episodes", "{:,}"), (axes[1], frames, "environment frames", "{:,}")):
+        bars = ax.bar(x, values, width=0.6, color=[COLORS[a] for a in ALGOS], edgecolor=SURFACE, linewidth=2)
+        ax.set_xticks(x, [LABELS[a] for a in ALGOS], color=TEXT)
+        for bar, v in zip(bars, values):
+            ax.annotate(fmt.format(v), (bar.get_x() + bar.get_width() / 2, bar.get_height()), xytext=(0, 3),
+                        textcoords="offset points", ha="center", va="bottom", fontsize=8, color=TEXT)
+        style_panel(ax, ylabel.split()[-1].capitalize() + " to converge", "", ylabel)
+    fig.tight_layout()
+    fig.savefig(PLOTS / "convergence_subplots.png", facecolor=SURFACE)
+    plt.close(fig)
+    print("saved assets/plots/convergence_subplots.png")
+    for a, e, f in zip(ALGOS, episodes, frames):
+        print(f"  {LABELS[a]:9s} converged at episode {e:,} (frame {f:,})")
+
+
 def main():
     all_runs = {algo: load_runs(algo) for algo in ALGOS}
     missing = [algo for algo, runs in all_runs.items() if not runs]
@@ -325,6 +419,9 @@ def main():
     plot_entropy(best)
     plot_convergence(best)
     plot_generalization(best)
+    plot_reward_subplots(best)
+    plot_training_stability(all_runs["dqn"], best)
+    plot_convergence_subplots(best)
     write_tables(all_runs, best)
 
 

@@ -17,5 +17,6 @@ logs/quick/
 models/quick/
 assets/state.tmp
 
-# notes and docs stay local
+# notes stay local, the README is part of the repo
 *.md
+!/README.md

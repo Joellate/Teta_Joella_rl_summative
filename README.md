@@ -165,7 +165,6 @@ Teta_Joella_rl_summative/
 ├── assets/                 viewer.html, screenshot, plots/
 ├── scripts/                demo, plots, reference policies, behaviour stats
 ├── tests/                  environment and viewer tests
-├── report/                 report (PDF and Word)
 ├── pyproject.toml, uv.lock
 └── README.md
 ```

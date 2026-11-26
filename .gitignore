@@ -20,3 +20,6 @@ assets/state.tmp
 # notes stay local, the README is part of the repo
 *.md
 !/README.md
+
+# the report is handed in separately, not part of the repo
+report/
